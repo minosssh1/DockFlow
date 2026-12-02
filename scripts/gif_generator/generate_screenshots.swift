@@ -8,6 +8,15 @@ import UniformTypeIdentifiers
 enum ShowcaseLang: String {
     case ru
     case en
+    case uk
+
+    func t(_ ru: String, _ en: String, _ uk: String) -> String {
+        switch self {
+        case .ru: return ru
+        case .en: return en
+        case .uk: return uk
+        }
+    }
 }
 
 enum ShowcaseTab {
@@ -154,7 +163,7 @@ enum IconLoader {
             ),
             ExcludedMockApp(
                 id: "mu",
-                name: lang == .ru ? "Музыка" : "Music",
+                name: lang.t("Музыка", "Music", "Музика"),
                 bundleId: "com.apple.Music",
                 icon: appIcon(paths: ["/System/Applications/Music.app", "/Applications/Music.app"]),
                 fallbackColor: Color(red: 0.98, green: 0.22, blue: 0.36),
@@ -264,9 +273,9 @@ struct DockFlowPanelMockView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 2) {
-                tabPill(lang == .ru ? "Правила" : "Rules", selected: tab == .rules)
-                tabPill(lang == .ru ? "Исключения (\(exclusions.count))" : "Exclusions (\(exclusions.count))", selected: tab == .exclusions)
-                tabPill(lang == .ru ? "Система" : "System", selected: tab == .system)
+                tabPill(lang.t("Правила", "Rules", "Правила"), selected: tab == .rules)
+                tabPill(lang.t("Исключения (\(exclusions.count))", "Exclusions (\(exclusions.count))", "Винятки (\(exclusions.count))"), selected: tab == .exclusions)
+                tabPill(lang.t("Система", "System", "Система"), selected: tab == .system)
             }
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(wellFill))
@@ -328,29 +337,33 @@ struct DockFlowPanelMockView: View {
     private var rulesContent: some View {
         VStack(spacing: 8) {
             ruleCard(
-                title: lang == .ru ? "Эффект Джинна в Доке" : "Genie Effect in Dock",
-                subtitle: lang == .ru ? "Клик по иконке активного приложения в Доке плавно сворачивает его с анимацией" : "Clicking the active app icon in Dock smoothly minimizes it with animation",
+                title: lang.t("Эффект Джинна в Доке", "Genie Effect in Dock", "Ефект Джина в Доку"),
+                subtitle: lang.t("Клик по иконке активного приложения в Доке плавно сворачивает его с анимацией", "Clicking the active app icon in Dock smoothly minimizes it with animation", "Клік по іконці активної програми в Доку плавно згортає її з анімацією"),
                 isOn: true
             )
             ruleCard(
-                title: lang == .ru ? "Полное закрытие по крестику (⌘Q)" : "Quit on Close Button (⌘Q)",
-                subtitle: lang == .ru ? "Завершает приложение, когда закрывается его последнее окно. Вкладки сохраняются!" : "Quits the app when its last window is closed. Tabs and sessions are preserved!",
+                title: lang.t("Полное закрытие по крестику (⌘Q)", "Quit on Close Button (⌘Q)", "Повне закриття по хрестику (⌘Q)"),
+                subtitle: lang.t("Завершает приложение, когда закрывается его последнее окно. Вкладки сохраняются!", "Quits the app when its last window is closed. Tabs and sessions are preserved!", "Завершує програму при закритті її останнього вікна. Вкладки зберігаються!"),
                 isOn: true
             )
             ruleCard(
-                title: lang == .ru ? "Тактильный отклик (Haptic)" : "Haptic Feedback",
-                subtitle: lang == .ru ? "Виброотклик трекпада Force Touch при сворачивании и закрытии окон" : "Force Touch trackpad vibration when minimizing or closing windows",
+                title: lang.t("Тактильный отклик (Haptic)", "Haptic Feedback", "Тактильний відгук (Haptic)"),
+                subtitle: lang.t("Виброотклик трекпада Force Touch при сворачивании и закрытии окон", "Force Touch trackpad vibration when minimizing or closing windows", "Вібровідгук трекпада Force Touch при згортанні та закритті вікон"),
                 isOn: true
             )
 
             VStack(alignment: .leading, spacing: 7) {
-                Text(lang == .ru ? "Клик колёсиком по Доку" : "Middle-Click on Dock")
+                Text(lang.t("Клик колёсиком по Доку", "Middle-Click on Dock", "Клік коліщатком по Доку"))
                     .font(bodyFont(12, weight: .semibold))
                     .foregroundColor(primaryText)
 
-                let opts: [(String, String)] = lang == .ru
-                    ? [("newWindow", "Новое окно"), ("quitApp", "Закрыть"), ("hideApp", "Скрыть"), ("disabled", "Выкл")]
-                    : [("newWindow", "New Win"), ("quitApp", "Quit"), ("hideApp", "Hide"), ("disabled", "Off")]
+                let opts: [(String, String)] = {
+                    switch lang {
+                    case .ru: return [("newWindow", "Новое окно"), ("quitApp", "Закрыть"), ("hideApp", "Скрыть"), ("disabled", "Выкл")]
+                    case .en: return [("newWindow", "New Win"), ("quitApp", "Quit"), ("hideApp", "Hide"), ("disabled", "Off")]
+                    case .uk: return [("newWindow", "Нове вікно"), ("quitApp", "Закрити"), ("hideApp", "Сховати"), ("disabled", "Вимк")]
+                    }
+                }()
 
                 HStack(spacing: 4) {
                     ForEach(opts, id: \.0) { tag, title in
@@ -383,13 +396,15 @@ struct DockFlowPanelMockView: View {
             ("Telegram", true),
             ("Discord", true),
             ("Spotify", true),
-            (lang == .ru ? "Музыка" : "Music", true)
+            (lang.t("Музыка", "Music", "Музика"), true)
         ]
         return VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                Text(lang == .ru
-                    ? "Эти приложения не завершаются (⌘Q) при закрытии окна и продолжают работать в фоне"
-                    : "These apps will not quit (⌘Q) when their window is closed and will stay in background")
+                Text(lang.t(
+                    "Эти приложения не завершаются (⌘Q) при закрытии окна и продолжают работать в фоне",
+                    "These apps will not quit (⌘Q) when their window is closed and will stay in background",
+                    "Ці програми не завершуються (⌘Q) при закритті вікна та продовжують працювати у фоні"
+                ))
                     .font(bodyFont(11))
                     .foregroundColor(secondaryText)
                     .lineLimit(3)
@@ -397,7 +412,7 @@ struct DockFlowPanelMockView: View {
 
                 Spacer(minLength: 4)
 
-                Text(lang == .ru ? "+ Добавить приложение..." : "+ Add Application...")
+                Text(lang.t("+ Добавить приложение...", "+ Add Application...", "+ Додати програму..."))
                     .font(bodyFont(11.5, weight: .semibold))
                     .fixedSize()
                     .padding(.horizontal, 10)
@@ -450,7 +465,7 @@ struct DockFlowPanelMockView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(lang == .ru ? "Быстрое добавление:" : "Quick Add:")
+                Text(lang.t("Быстрое добавление:", "Quick Add:", "Швидке додавання:"))
                     .font(bodyFont(11))
                     .foregroundColor(secondaryText)
 
@@ -474,7 +489,7 @@ struct DockFlowPanelMockView: View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(lang == .ru ? "Версия v2.2.0 актуальна" : "Version 2.2.0 is up to date")
+                    Text(lang.t("Версия v2.2.0 актуальна", "Version 2.2.0 is up to date", "Версія v2.2.0 актуальна"))
                         .font(bodyFont(12.5, weight: .semibold))
                         .foregroundColor(primaryText)
                     Text("SHA-256 · GitHub Releases")
@@ -482,7 +497,7 @@ struct DockFlowPanelMockView: View {
                         .foregroundColor(secondaryText)
                 }
                 Spacer()
-                Text(lang == .ru ? "Проверить" : "Check")
+                Text(lang.t("Проверить", "Check", "Перевірити"))
                     .font(bodyFont(11.5, weight: .semibold))
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
@@ -496,25 +511,25 @@ struct DockFlowPanelMockView: View {
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(wellBorder, lineWidth: 1))
 
             VStack(spacing: 0) {
-                systemRow(title: lang == .ru ? "Запуск при входе в систему" : "Launch at Login") {
+                systemRow(title: lang.t("Запуск при входе в систему", "Launch at Login", "Запуск під час входу в систему")) {
                     toggleView(isOn: true)
                 }
                 rowDivider
-                systemRow(title: lang == .ru ? "Показывать окно при старте" : "Show Panel on Launch") {
+                systemRow(title: lang.t("Показывать окно при старте", "Show Panel on Launch", "Показувати вікно під час старту")) {
                     toggleView(isOn: false)
                 }
                 rowDivider
-                systemRow(title: lang == .ru ? "Проверка обновлений" : "Update Check") {
-                    menuPill(lang == .ru ? "Ежедневно" : "Daily")
+                systemRow(title: lang.t("Проверка обновлений", "Update Check", "Перевірка оновлень")) {
+                    menuPill(lang.t("Ежедневно", "Daily", "Щодня"))
                 }
                 rowDivider
-                systemRow(title: lang == .ru ? "Язык интерфейса" : "Interface Language") {
-                    menuPill(lang == .ru ? "🇷🇺 Русский" : "🇺🇸 English")
+                systemRow(title: lang.t("Язык интерфейса", "Interface Language", "Мова інтерфейсу")) {
+                    menuPill(lang.t("🇷🇺 Русский", "🇺🇸 English", "🇺🇦 Українська"))
                 }
                 rowDivider
-                systemRow(title: lang == .ru ? "Диагностический журнал" : "Diagnostic Logging") {
+                systemRow(title: lang.t("Диагностический журнал", "Diagnostic Logging", "Діагностичний журнал")) {
                     HStack(spacing: 10) {
-                        Text(lang == .ru ? "Папка логов" : "Open Logs")
+                        Text(lang.t("Папка логов", "Open Logs", "Папка логів"))
                             .font(bodyFont(11))
                             .foregroundColor(secondaryText)
                             .underline()
@@ -573,12 +588,12 @@ struct DockFlowPanelMockView: View {
                     Circle()
                         .fill(axDot)
                         .frame(width: 6.5, height: 6.5)
-                    Text(lang == .ru ? "AX активен" : "AX Active")
+                    Text(lang.t("AX активен", "AX Active", "AX активний"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(secondaryText)
                 }
                 Spacer()
-                Text(lang == .ru ? "Завершить (⌘Q)" : "Quit (⌘Q)")
+                Text(lang.t("Завершить (⌘Q)", "Quit (⌘Q)", "Завершити (⌘Q)"))
                     .font(bodyFont(11.5, weight: .medium))
                     .foregroundColor(secondaryText)
             }
@@ -677,17 +692,24 @@ MainActor.assumeIsolated {
 
     let ruExcl = IconLoader.sampleExclusions(lang: .ru)
     let enExcl = IconLoader.sampleExclusions(lang: .en)
+    let ukExcl = IconLoader.sampleExclusions(lang: .uk)
+    let ukOnly = CommandLine.arguments.contains("--uk-only")
 
-    // Hero Showcase banners (2.2x scale = ~3212x1285 crisp Retina banner under GitHub 5MB asset limit)
-    savePNG(HeroShowcaseCanvas(lang: .ru, exclusions: ruExcl), scale: 2.2, to: "\(outDir)/showcase_ru.png")
-    savePNG(HeroShowcaseCanvas(lang: .en, exclusions: enExcl), scale: 2.2, to: "\(outDir)/showcase_en.png")
+    if !ukOnly {
+        savePNG(HeroShowcaseCanvas(lang: .ru, exclusions: ruExcl), scale: 2.2, to: "\(outDir)/showcase_ru.png")
+        savePNG(HeroShowcaseCanvas(lang: .en, exclusions: enExcl), scale: 2.2, to: "\(outDir)/showcase_en.png")
 
-    // Individual 3x Retina tab screenshots
-    savePNG(SingleTabScreenshotCanvas(lang: .ru, tab: .rules, exclusions: ruExcl), scale: 3.0, to: "\(outDir)/tab_rules_ru.png")
-    savePNG(SingleTabScreenshotCanvas(lang: .ru, tab: .exclusions, exclusions: ruExcl), scale: 3.0, to: "\(outDir)/tab_exclusions_ru.png")
-    savePNG(SingleTabScreenshotCanvas(lang: .ru, tab: .system, exclusions: ruExcl), scale: 3.0, to: "\(outDir)/tab_system_ru.png")
+        savePNG(SingleTabScreenshotCanvas(lang: .ru, tab: .rules, exclusions: ruExcl), scale: 3.0, to: "\(outDir)/tab_rules_ru.png")
+        savePNG(SingleTabScreenshotCanvas(lang: .ru, tab: .exclusions, exclusions: ruExcl), scale: 3.0, to: "\(outDir)/tab_exclusions_ru.png")
+        savePNG(SingleTabScreenshotCanvas(lang: .ru, tab: .system, exclusions: ruExcl), scale: 3.0, to: "\(outDir)/tab_system_ru.png")
 
-    savePNG(SingleTabScreenshotCanvas(lang: .en, tab: .rules, exclusions: enExcl), scale: 3.0, to: "\(outDir)/tab_rules_en.png")
-    savePNG(SingleTabScreenshotCanvas(lang: .en, tab: .exclusions, exclusions: enExcl), scale: 3.0, to: "\(outDir)/tab_exclusions_en.png")
-    savePNG(SingleTabScreenshotCanvas(lang: .en, tab: .system, exclusions: enExcl), scale: 3.0, to: "\(outDir)/tab_system_en.png")
+        savePNG(SingleTabScreenshotCanvas(lang: .en, tab: .rules, exclusions: enExcl), scale: 3.0, to: "\(outDir)/tab_rules_en.png")
+        savePNG(SingleTabScreenshotCanvas(lang: .en, tab: .exclusions, exclusions: enExcl), scale: 3.0, to: "\(outDir)/tab_exclusions_en.png")
+        savePNG(SingleTabScreenshotCanvas(lang: .en, tab: .system, exclusions: enExcl), scale: 3.0, to: "\(outDir)/tab_system_en.png")
+    }
+
+    savePNG(HeroShowcaseCanvas(lang: .uk, exclusions: ukExcl), scale: 2.2, to: "\(outDir)/showcase_uk.png")
+    savePNG(SingleTabScreenshotCanvas(lang: .uk, tab: .rules, exclusions: ukExcl), scale: 3.0, to: "\(outDir)/tab_rules_uk.png")
+    savePNG(SingleTabScreenshotCanvas(lang: .uk, tab: .exclusions, exclusions: ukExcl), scale: 3.0, to: "\(outDir)/tab_exclusions_uk.png")
+    savePNG(SingleTabScreenshotCanvas(lang: .uk, tab: .system, exclusions: ukExcl), scale: 3.0, to: "\(outDir)/tab_system_uk.png")
 }

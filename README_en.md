@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md"><b>🇷🇺 Русский</b></a> &nbsp;&nbsp;·&nbsp;&nbsp; <b>🇺🇸 English</b>
+  <a href="README.md"><b>🇷🇺 Русский</b></a> &nbsp;&nbsp;·&nbsp;&nbsp; <b>🇺🇸 English</b> &nbsp;&nbsp;·&nbsp;&nbsp; <a href="README_uk.md"><b>🇺🇦 Українська</b></a>
 </p>
 
 <br/>
