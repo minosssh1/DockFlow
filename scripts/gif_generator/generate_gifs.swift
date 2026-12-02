@@ -6,6 +6,15 @@ import UniformTypeIdentifiers
 enum Language {
     case ru
     case en
+    case uk
+
+    func t(_ ru: String, _ en: String, _ uk: String) -> String {
+        switch self {
+        case .ru: return ru
+        case .en: return en
+        case .uk: return uk
+        }
+    }
 }
 
 // MARK: - Math & Easing Helpers
@@ -549,12 +558,18 @@ struct UIPanelSnapshotView: View {
     }
 
     var body: some View {
-        let t0 = lang == .ru ? "Правила" : "Rules"
-        let t1 = lang == .ru ? "Исключения (4)" : "Exclusions (4)"
-        let t2 = lang == .ru ? "Система" : "System"
-        let w0: CGFloat = lang == .ru ? 68 : 54
-        let w1: CGFloat = lang == .ru ? 108 : 102
-        let w2: CGFloat = lang == .ru ? 66 : 62
+        let t0 = lang.t("Правила", "Rules", "Правила")
+        let t1 = lang.t("Исключения (4)", "Exclusions (4)", "Винятки (4)")
+        let t2 = lang.t("Система", "System", "Система")
+        let w0: CGFloat = lang == .en ? 54 : 68
+        let w1: CGFloat = {
+            switch lang {
+            case .ru: return 108
+            case .en: return 102
+            case .uk: return 96
+            }
+        }()
+        let w2: CGFloat = lang == .en ? 62 : 66
         let spacing: CGFloat = 2
         let pad: CGFloat = 3
 
@@ -631,10 +646,10 @@ struct UIPanelSnapshotView: View {
                     HStack {
                         HStack(spacing: 6) {
                             Circle().fill(Color(red: 74/255, green: 222/255, blue: 128/255)).frame(width: 6.5, height: 6.5)
-                            Text(lang == .ru ? "AX активен" : "AX Active").font(.system(size: 11, design: .monospaced)).foregroundColor(secondaryText)
+                            Text(lang.t("AX активен", "AX Active", "AX активний")).font(.system(size: 11, design: .monospaced)).foregroundColor(secondaryText)
                         }
                         Spacer()
-                        Text(lang == .ru ? "Завершить (⌘Q)" : "Quit (⌘Q)").font(bodyFont(11.5, weight: .medium)).foregroundColor(secondaryText)
+                        Text(lang.t("Завершить (⌘Q)", "Quit (⌘Q)", "Завершити (⌘Q)")).font(bodyFont(11.5, weight: .medium)).foregroundColor(secondaryText)
                     }
                 }
             }
@@ -692,23 +707,29 @@ struct UIPanelSnapshotView: View {
 
         return VStack(spacing: 8) {
             ruleCard(
-                lang == .ru ? "Эффект Джинна в Доке" : "Genie Effect in Dock",
-                lang == .ru ? "Клик по иконке активного приложения в Доке плавно сворачивает его с анимацией" : "Clicking the active app icon in Dock smoothly minimizes it with animation",
+                lang.t("Эффект Джинна в Доке", "Genie Effect in Dock", "Ефект Джина в Доку"),
+                lang.t("Клик по иконке активного приложения в Доке плавно сворачивает его с анимацией", "Clicking the active app icon in Dock smoothly minimizes it with animation", "Клік по іконці активної програми в Доку плавно згортає її з анімацією"),
                 toggleProgress
             )
             ruleCard(
-                lang == .ru ? "Полное закрытие по крестику (⌘Q)" : "Quit on Close Button (⌘Q)",
-                lang == .ru ? "Завершает приложение, когда закрывается его последнее окно. Вкладки сохраняются!" : "Quits the app when its last window is closed. Tabs and sessions are preserved!",
+                lang.t("Полное закрытие по крестику (⌘Q)", "Quit on Close Button (⌘Q)", "Повне закриття по хрестику (⌘Q)"),
+                lang.t("Завершает приложение, когда закрывается его последнее окно. Вкладки сохраняются!", "Quits the app when its last window is closed. Tabs and sessions are preserved!", "Завершує програму при закритті її останнього вікна. Вкладки зберігаються!"),
                 1.0
             )
             ruleCard(
-                lang == .ru ? "Тактильный отклик (Haptic)" : "Haptic Feedback",
-                lang == .ru ? "Виброотклик трекпада Force Touch при сворачивании и закрытии окон" : "Force Touch trackpad vibration when minimizing or closing windows",
+                lang.t("Тактильный отклик (Haptic)", "Haptic Feedback", "Тактильний відгук (Haptic)"),
+                lang.t("Виброотклик трекпада Force Touch при сворачивании и закрытии окон", "Force Touch trackpad vibration when minimizing or closing windows", "Вібровідгук трекпада Force Touch при згортанні та закритті вікон"),
                 1.0
             )
             VStack(alignment: .leading, spacing: 7) {
-                Text(lang == .ru ? "Клик колёсиком по Доку" : "Middle-Click on Dock").font(bodyFont(12, weight: .semibold)).foregroundColor(primaryText)
-                let opts = lang == .ru ? ["Новое окно", "Закрыть", "Скрыть", "Выкл"] : ["New Win", "Quit", "Hide", "Off"]
+                Text(lang.t("Клик колёсиком по Доку", "Middle-Click on Dock", "Клік коліщатком по Доку")).font(bodyFont(12, weight: .semibold)).foregroundColor(primaryText)
+                let opts: [String] = {
+                    switch lang {
+                    case .ru: return ["Новое окно", "Закрыть", "Скрыть", "Выкл"]
+                    case .en: return ["New Win", "Quit", "Hide", "Off"]
+                    case .uk: return ["Нове вікно", "Закрити", "Сховати", "Вимк"]
+                    }
+                }()
 
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 6.5, style: .continuous)
@@ -757,7 +778,7 @@ struct UIPanelSnapshotView: View {
             ("Telegram", "ru.keepcoder.Telegram", .blue),
             ("Discord", "com.hnc.Discord", .indigo),
             ("Spotify", "com.spotify.client", .green),
-            (lang == .ru ? "Музыка" : "Music", "com.apple.Music", .pink)
+            (lang.t("Музыка", "Music", "Музика"), "com.apple.Music", .pink)
         ]
         return VStack(spacing: 8) {
             ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
@@ -790,11 +811,11 @@ struct UIPanelSnapshotView: View {
         VStack(spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(lang == .ru ? "Версия v2.0 актуальна" : "Version 2.0 is up to date").font(bodyFont(12.5, weight: .semibold)).foregroundColor(primaryText)
+                    Text(lang.t("Версия v2.0 актуальна", "Version 2.0 is up to date", "Версія v2.0 актуальна")).font(bodyFont(12.5, weight: .semibold)).foregroundColor(primaryText)
                     Text("SHA-256 · GitHub Releases").font(.system(size: 10.5, design: .monospaced)).foregroundColor(secondaryText)
                 }
                 Spacer()
-                Text(lang == .ru ? "Проверить" : "Check").font(bodyFont(11.5, weight: .semibold))
+                Text(lang.t("Проверить", "Check", "Перевірити")).font(bodyFont(11.5, weight: .semibold))
                     .padding(.horizontal, 11).padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(wellFill))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(wellBorder, lineWidth: 1))
@@ -805,11 +826,11 @@ struct UIPanelSnapshotView: View {
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(wellBorder, lineWidth: 1))
 
             VStack(spacing: 0) {
-                row(lang == .ru ? "Запуск при входе в систему" : "Launch at Login", on: true)
+                row(lang.t("Запуск при входе в систему", "Launch at Login", "Запуск під час входу в систему"), on: true)
                 Rectangle().fill(hairline).frame(height: 1).padding(.leading, 13)
-                row(lang == .ru ? "Показывать окно при старте" : "Show Panel on Launch", on: false)
+                row(lang.t("Показывать окно при старте", "Show Panel on Launch", "Показувати вікно під час старту"), on: false)
                 Rectangle().fill(hairline).frame(height: 1).padding(.leading, 13)
-                row(lang == .ru ? "Диагностический журнал" : "Diagnostic Logging", on: false)
+                row(lang.t("Диагностический журнал", "Diagnostic Logging", "Діагностичний журнал"), on: false)
             }
             .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(wellFill))
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(wellBorder, lineWidth: 1))
@@ -848,7 +869,7 @@ func generateDockMinimize4K(outputPath: String, lang: Language) {
     ]
 
     let winImg = Draw.drawAppWindowImage(
-        title: lang == .ru ? "Заметки — Notes" : "Notes — Application",
+        title: lang.t("Заметки — Notes", "Notes — Application", "Нотатки — Notes"),
         appBadge: NSColor(red: 0.96, green: 0.76, blue: 0.18, alpha: 0.85).cgColor
     )
 
@@ -863,16 +884,18 @@ func generateDockMinimize4K(outputPath: String, lang: Language) {
             ctx: ctx,
             width: ptW,
             topY: ptH - 28,
-            subtitle: lang == .ru
-                ? "Эффект Джинна: повторный клик по иконке плавно сворачивает и разворачивает окно"
-                : "Genie Effect: clicking an active Dock icon smoothly minimizes and restores it",
+            subtitle: lang.t(
+                "Эффект Джинна: повторный клик по иконке плавно сворачивает и разворачивает окно",
+                "Genie Effect: clicking an active Dock icon smoothly minimizes and restores it",
+                "Ефект Джина: повторний клік по іконці плавно згортає та розгортає вікно"
+            ),
             pill: "v2.2.0"
         )
         Draw.drawGlassCard(ctx: ctx, rect: leftCard)
         Draw.drawGlassCard(ctx: ctx, rect: rightCard)
 
-        Draw.drawText(ctx: ctx, lang == .ru ? "КЛИК ПО ИКОНКЕ — СВЕРНУТЬ" : "CLICK ICON — MINIMIZE", at: CGPoint(x: leftCard.midX, y: leftCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.secondaryText, centerX: true, centerY: true)
-        Draw.drawText(ctx: ctx, lang == .ru ? "ПОВТОРНЫЙ КЛИК — РАЗВЕРНУТЬ" : "CLICK AGAIN — RESTORE", at: CGPoint(x: rightCard.midX, y: rightCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.secondaryText, centerX: true, centerY: true)
+        Draw.drawText(ctx: ctx, lang.t("КЛИК ПО ИКОНКЕ — СВЕРНУТЬ", "CLICK ICON — MINIMIZE", "КЛІК ПО ІКОНЦІ — ЗГОРНУТИ"), at: CGPoint(x: leftCard.midX, y: leftCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.secondaryText, centerX: true, centerY: true)
+        Draw.drawText(ctx: ctx, lang.t("ПОВТОРНЫЙ КЛИК — РАЗВЕРНУТЬ", "CLICK AGAIN — RESTORE", "ПОВТОРНИЙ КЛІК — РОЗГОРНУТИ"), at: CGPoint(x: rightCard.midX, y: rightCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.secondaryText, centerX: true, centerY: true)
     }
 
     let url = URL(fileURLWithPath: outputPath)
@@ -984,7 +1007,7 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
     ]
 
     let safariImg = Draw.drawAppWindowImage(
-        title: lang == .ru ? "Safari — Браузер" : "Safari — Browser",
+        title: lang.t("Safari — Браузер", "Safari — Browser", "Safari — Браузер"),
         appBadge: NSColor(red: 0.22, green: 0.62, blue: 0.98, alpha: 0.85).cgColor
     )
 
@@ -998,16 +1021,18 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
             ctx: ctx,
             width: ptW,
             topY: ptH - 28,
-            subtitle: lang == .ru
-                ? "Красный крестик завершает приложение целиком (⌘Q), оставляя исключения в фоне"
-                : "Red close button fully quits apps (⌘Q) while keeping excluded apps in background",
+            subtitle: lang.t(
+                "Красный крестик завершает приложение целиком (⌘Q), оставляя исключения в фоне",
+                "Red close button fully quits apps (⌘Q) while keeping excluded apps in background",
+                "Червоний хрестик завершує програму повністю (⌘Q), залишаючи винятки у фоні"
+            ),
             pill: "v2.2.0"
         )
         Draw.drawGlassCard(ctx: ctx, rect: leftCard)
         Draw.drawGlassCard(ctx: ctx, rect: rightCard, highlightStroke: NSColor(white: 1.0, alpha: 0.28))
 
-        Draw.drawText(ctx: ctx, lang == .ru ? "СТАНДАРТНАЯ MACOS" : "DEFAULT MACOS", at: CGPoint(x: leftCard.midX, y: leftCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.coralDot, centerX: true, centerY: true)
-        Draw.drawText(ctx: ctx, lang == .ru ? "С DOCKFLOW v2.2.0" : "WITH DOCKFLOW v2.2.0", at: CGPoint(x: rightCard.midX, y: rightCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.greenDot, centerX: true, centerY: true)
+        Draw.drawText(ctx: ctx, lang.t("СТАНДАРТНАЯ MACOS", "DEFAULT MACOS", "СТАНДАРТНА MACOS"), at: CGPoint(x: leftCard.midX, y: leftCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.coralDot, centerX: true, centerY: true)
+        Draw.drawText(ctx: ctx, lang.t("С DOCKFLOW v2.2.0", "WITH DOCKFLOW v2.2.0", "З DOCKFLOW v2.2.0"), at: CGPoint(x: rightCard.midX, y: rightCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.greenDot, centerX: true, centerY: true)
     }
 
     let url = URL(fileURLWithPath: outputPath)
@@ -1085,7 +1110,7 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
             icons: dockIcons,
             runningIndices: rRunning,
             labelIndex: t > 0.48 ? 2 : nil,
-            labelText: lang == .ru ? "Telegram • В фоне" : "Telegram • In Background"
+            labelText: lang.t("Telegram • В фоне", "Telegram • In Background", "Telegram • У фоні")
         )
 
         // Status chips appear cleanly after Safari window finishes closing
@@ -1101,7 +1126,7 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
             frameCtx.setStrokeColor(Palette.coralDot.withAlphaComponent(0.5).cgColor)
             frameCtx.setLineWidth(1.2)
             frameCtx.addPath(lp); frameCtx.strokePath()
-            Draw.drawText(ctx: frameCtx, lang == .ru ? "• Точка под Safari осталась • Процесс в RAM" : "• Safari dot remains • Process stays in RAM", at: CGPoint(x: lChip.midX, y: lChip.midY), size: 12.5, weight: .semibold, color: Palette.primaryText, centerX: true, centerY: true)
+            Draw.drawText(ctx: frameCtx, lang.t("• Точка под Safari осталась • Процесс в RAM", "• Safari dot remains • Process stays in RAM", "• Крапка під Safari лишилась • Процес у RAM"), at: CGPoint(x: lChip.midX, y: lChip.midY), size: 12.5, weight: .semibold, color: Palette.primaryText, centerX: true, centerY: true)
 
             let rChip = CGRect(x: rightCard.midX - 185, y: rightCard.midY + 25, width: 370, height: 42)
             let rp = CGPath(roundedRect: rChip, cornerWidth: 12, cornerHeight: 12, transform: nil)
@@ -1110,7 +1135,7 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
             frameCtx.setStrokeColor(Palette.greenDot.withAlphaComponent(0.5).cgColor)
             frameCtx.setLineWidth(1.2)
             frameCtx.addPath(rp); frameCtx.strokePath()
-            Draw.drawText(ctx: frameCtx, lang == .ru ? "✓ Safari завершён (⌘Q) • Вкладки сохранены" : "✓ Safari Quit (⌘Q) • Tabs Preserved", at: CGPoint(x: rChip.midX, y: rChip.midY), size: 12.5, weight: .semibold, color: Palette.primaryText, centerX: true, centerY: true)
+            Draw.drawText(ctx: frameCtx, lang.t("✓ Safari завершён (⌘Q) • Вкладки сохранены", "✓ Safari Quit (⌘Q) • Tabs Preserved", "✓ Safari завершено (⌘Q) • Вкладки збережено"), at: CGPoint(x: rChip.midX, y: rChip.midY), size: 12.5, weight: .semibold, color: Palette.primaryText, centerX: true, centerY: true)
 
             frameCtx.restoreGState()
         }
@@ -1174,19 +1199,31 @@ func generateUIFlow4K(outputPath: String, lang: Language) {
         ctx.setFillColor(Palette.activePill.cgColor); ctx.addPath(vp); ctx.fillPath()
         Draw.drawText(ctx: ctx, "v2.0", at: CGPoint(x: verRect.midX, y: verRect.midY), size: 14, weight: .bold, color: Palette.activeText, mono: true, centerX: true, centerY: true)
 
-        let feats = lang == .ru
-            ? [
-                "• Мягкое полупрозрачное стекло под цвет обоев",
-                "• Плавная смена высоты вкладок с лёгким блюром",
-                "• Приятная физика тумблеров и скользящие пилюли",
-                "• Мгновенное закрытие повторным кликом"
-            ]
-            : [
-                "• Soft translucent glass blended with your wallpaper",
-                "• Smooth height resizing and gentle blur tab transitions",
-                "• Tactile switch physics & sliding selection pills",
-                "• Instant second-click toggle in the menu bar"
-            ]
+        let feats: [String] = {
+            switch lang {
+            case .ru:
+                return [
+                    "• Мягкое полупрозрачное стекло под цвет обоев",
+                    "• Плавная смена высоты вкладок с лёгким блюром",
+                    "• Приятная физика тумблеров и скользящие пилюли",
+                    "• Мгновенное закрытие повторным кликом"
+                ]
+            case .en:
+                return [
+                    "• Soft translucent glass blended with your wallpaper",
+                    "• Smooth height resizing and gentle blur tab transitions",
+                    "• Tactile switch physics & sliding selection pills",
+                    "• Instant second-click toggle in the menu bar"
+                ]
+            case .uk:
+                return [
+                    "• М’яке напівпрозоре скло під колір шпалер",
+                    "• Плавна зміна висоти вкладок із легким блюром",
+                    "• Приємна фізика перемикачів і ковзні пілюлі",
+                    "• Миттєве закриття повторним кліком"
+                ]
+            }
+        }()
 
         for (idx, line) in feats.enumerated() {
             Draw.drawText(ctx: ctx, line, at: CGPoint(x: leftX, y: CGFloat(395 - idx * 38)), size: 16, weight: .medium, color: Palette.secondaryText)
@@ -1377,14 +1414,24 @@ MainActor.assumeIsolated {
     let assetsDir = "/Users/minosssh1./.gemini/antigravity/scratch/DockMinimizer/assets"
 
     let uiOnly = CommandLine.arguments.contains("--ui-only")
-    print("Rendering 4K (3840x2160) 60/50fps GIFs matching DockFlow v2.2.0...")
-    generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_ru.gif", lang: .ru)
-    generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_en.gif", lang: .en)
-    if !uiOnly {
-        generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_ru.gif", lang: .ru)
-        generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_en.gif", lang: .en)
-        generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_ru.gif", lang: .ru)
-        generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_en.gif", lang: .en)
+    let ukOnly = CommandLine.arguments.contains("--uk-only")
+    print("Rendering 1080p GIFs matching DockFlow...")
+    if ukOnly {
+        generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_uk.gif", lang: .uk)
+        generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_uk.gif", lang: .uk)
+        generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_uk.gif", lang: .uk)
+    } else {
+        generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_ru.gif", lang: .ru)
+        generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_en.gif", lang: .en)
+        generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_uk.gif", lang: .uk)
+        if !uiOnly {
+            generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_ru.gif", lang: .ru)
+            generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_en.gif", lang: .en)
+            generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_uk.gif", lang: .uk)
+            generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_ru.gif", lang: .ru)
+            generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_en.gif", lang: .en)
+            generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_uk.gif", lang: .uk)
+        }
     }
-    print("All requested 4K GIFs complete!")
+    print("All requested GIFs complete!")
 }
