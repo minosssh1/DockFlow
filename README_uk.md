@@ -13,6 +13,8 @@
   <img src="https://img.shields.io/badge/CPU_Idle-0.0%25-4ADE80?style=for-the-badge&labelColor=1F1522" alt="0.0% Idle CPU" />
   <img src="https://img.shields.io/badge/Swift-Native-F05138?style=for-the-badge&logo=swift&logoColor=white&labelColor=1F1522" alt="Swift" />
   <img src="https://img.shields.io/badge/License-MIT-ECECEC?style=for-the-badge&labelColor=1F1522" alt="MIT License" />
+  <img src="https://img.shields.io/github/downloads/minosssh1/DockFlow/total?style=for-the-badge&label=%D0%97%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B5%D0%BD%D0%BD%D1%8F&color=ECECEC&labelColor=1F1522" alt="Завантаження" />
+  <img src="https://hits.sh/github.com/minosssh1/DockFlow.svg?style=for-the-badge&label=%D0%9F%D0%B5%D1%80%D0%B5%D0%B3%D0%BB%D1%8F%D0%B4%D0%B8&color=ECECEC&labelColor=1F1522" alt="Перегляди" />
 </p>
 
 <p align="center">
