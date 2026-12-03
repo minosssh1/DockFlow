@@ -110,6 +110,15 @@
 
 ---
 
+### 💬 Обратная связь и баги
+
+Нашли ошибку, есть идея для новой функции или хотите поделиться отзывом?
+
+- 🐞 **[Сообщить о баге](https://github.com/minosssh1/DockFlow/issues/new?template=bug_report.yml)** — укажите версию **DockFlow**, версию **macOS** и шаги воспроизведения. Для точной диагностики можно включить **«Диагностический журнал»** во вкладке **Система** и приложить строки из `~/Library/Logs/DockFlow/`.
+- 💡 **[Предложить идею или оставить отзыв](https://github.com/minosssh1/DockFlow/issues/new?template=feature_request.yml)** — или откройте [все обсуждения в Issues](https://github.com/minosssh1/DockFlow/issues).
+
+---
+
 ### 📄 Лицензия и благодарности
 
 - **Оригинальный проект:** Copyright © 2025 **[JackTonyMa](https://github.com/JackTonyMa)** (*DockMinimizer*).

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Releases & Downloads
+    url: https://github.com/minosssh1/DockFlow/releases
+    about: Download the latest DockFlow-Installer.dmg and read release notes
