@@ -49,14 +49,14 @@
 #### 2. Эффект Джинна в Доке
 *Повторный клик по активному приложению в Доке плавно сворачивает и разворачивает окно*
 <br/><br/>
-<img src="assets/demo_dock_minimize_ru.gif" width="860" alt="DockFlow — Эффект Джинна в Доке" />
+<img src="assets/demo_dock_minimize_v2_ru.gif" width="860" alt="DockFlow — Эффект Джинна в Доке" />
 
 <br/><br/>
 
 #### 3. Полное закрытие (`⌘Q`) и исключения
 *Красный крестик завершает программу целиком с сохранением вкладок, а мессенджеры и плееры продолжают работать в фоне*
 <br/><br/>
-<img src="assets/demo_quit_on_close_ru.gif" width="860" alt="DockFlow — Закрытие по крестику и исключения" />
+<img src="assets/demo_quit_on_close_v2_ru.gif" width="860" alt="DockFlow — Закрытие по крестику и исключения" />
 
 </div>
 

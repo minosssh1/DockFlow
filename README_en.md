@@ -49,14 +49,14 @@
 #### 2. Genie Effect on Dock Click
 *Clicking an active app icon in the Dock smoothly minimizes its window; clicking again restores it*
 <br/><br/>
-<img src="assets/demo_dock_minimize_en.gif" width="860" alt="DockFlow — Genie Effect in Dock" />
+<img src="assets/demo_dock_minimize_v2_en.gif" width="860" alt="DockFlow — Genie Effect in Dock" />
 
 <br/><br/>
 
 #### 3. Smart Quit on Close (`⌘Q`) & Exclusions
 *Closing the last window quits heavy apps cleanly while preserving browser tabs — messengers stay running in background*
 <br/><br/>
-<img src="assets/demo_quit_on_close_en.gif" width="860" alt="DockFlow — Quit on Close & Exclusions" />
+<img src="assets/demo_quit_on_close_v2_en.gif" width="860" alt="DockFlow — Quit on Close & Exclusions" />
 
 </div>
 
