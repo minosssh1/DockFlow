@@ -1,0 +1,22 @@
+name: Feature Request & Feedback
+description: Suggest an improvement, new feature, or share general feedback
+title: "[Feedback]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make **DockFlow** better, or just want to share feedback? Let us know below!
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea or Feedback
+      description: Describe the feature, behavior tweak, or feedback clearly.
+      placeholder: "It would be great if DockFlow could..."
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Why would this help? (optional)
+      description: How does this fit into your daily macOS workflow?

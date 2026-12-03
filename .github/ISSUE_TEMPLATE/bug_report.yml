@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a crash, glitch, or unexpected behavior in DockFlow
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please share as much detail as possible so we can fix it quickly.
+  - type: input
+    id: dockflow_version
+    attributes:
+      label: DockFlow Version
+      description: You can see it in the top-left of the DockFlow menu bar panel (e.g. v2.2.0 or v2.3.0).
+      placeholder: "v2.2.0"
+    validations:
+      required: true
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS Version & Mac Model
+      description: "System Settings → General → About"
+      placeholder: "macOS 15.2, MacBook Air M2"
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+      placeholder: "When I click..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce this?
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic Logs (optional)
+      description: "If possible, enable **Diagnostic Logging** in DockFlow → System, reproduce the issue, and paste the relevant lines from `~/Library/Logs/DockFlow/app.log`."
+      render: text

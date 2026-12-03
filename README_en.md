@@ -110,6 +110,15 @@ macOS handles windows differently from what many desktop users expect:
 
 ---
 
+### 💬 Feedback & Bug Reports
+
+Found a bug, have a feature idea, or want to share feedback?
+
+- 🐞 **[Report a Bug](https://github.com/minosssh1/DockFlow/issues/new?template=bug_report.yml)** — include your **DockFlow** version, **macOS** version, and steps to reproduce. You can also enable **Diagnostic Logging** under **System** and attach logs from `~/Library/Logs/DockFlow/`.
+- 💡 **[Request a Feature or Share Feedback](https://github.com/minosssh1/DockFlow/issues/new?template=feature_request.yml)** — or browse [existing Issues](https://github.com/minosssh1/DockFlow/issues).
+
+---
+
 ### 📄 License & Credits
 
 - **Original project:** Copyright © 2025 **[JackTonyMa](https://github.com/JackTonyMa)** (*DockMinimizer*).
