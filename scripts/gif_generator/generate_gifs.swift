@@ -175,17 +175,25 @@ enum Draw {
     }
 
     static func drawHeader(ctx: CGContext, width: CGFloat, topY: CGFloat, subtitle: String, pill: String) {
-        // Brand pill + title aligned cleanly with DockFlow v2.2.0
-        drawText(ctx: ctx, "DockFlow", at: CGPoint(x: width / 2 - 42, y: topY - 26), size: 28, weight: .bold, color: Palette.primaryText, centerX: true, centerY: true)
+        let titleFont = NSFont(name: "Avenir Next", size: 28).flatMap { NSFontManager.shared.convert($0, toHaveTrait: .boldFontMask) } ?? NSFont.systemFont(ofSize: 28, weight: .bold)
+        let titleW = NSAttributedString(string: "DockFlow", attributes: [.font: titleFont]).size().width
+        let pillFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+        let pillTextW = NSAttributedString(string: pill, attributes: [.font: pillFont]).size().width
+        let pillW = max(50, pillTextW + 22)
+        let gap: CGFloat = 10
+        let totalW = titleW + gap + pillW
+        let startX = width / 2 - totalW / 2
 
-        let vRect = CGRect(x: width / 2 + 28, y: topY - 38, width: 68, height: 24)
+        drawText(ctx: ctx, "DockFlow", at: CGPoint(x: startX + titleW / 2, y: topY - 26), size: 28, weight: .bold, color: Palette.primaryText, centerX: true, centerY: true)
+
+        let vRect = CGRect(x: startX + titleW + gap, y: topY - 38, width: pillW, height: 24)
         let vPath = CGPath(roundedRect: vRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
         ctx.saveGState()
         ctx.setFillColor(Palette.activePill.cgColor)
         ctx.addPath(vPath)
         ctx.fillPath()
         ctx.restoreGState()
-        drawText(ctx: ctx, "v2.2.0", at: CGPoint(x: vRect.midX, y: vRect.midY), size: 12, weight: .bold, color: Palette.activeText, mono: true, centerX: true, centerY: true)
+        drawText(ctx: ctx, pill, at: CGPoint(x: vRect.midX, y: vRect.midY), size: 12.5, weight: .bold, color: Palette.activeText, mono: true, centerX: true, centerY: true)
 
         drawText(ctx: ctx, subtitle, at: CGPoint(x: width / 2, y: topY - 60), size: 15, weight: .medium, color: Palette.secondaryText, centerX: true, centerY: true)
     }
@@ -291,7 +299,7 @@ enum Draw {
         progress: CGFloat // 0 = full window, 1 = completely tucked into Dock icon
     ) {
         let p = clamp(progress)
-        if p >= 0.99 { return }
+        if p >= 0.992 { return }
 
         if p <= 0.001 {
             ctx.saveGState()
@@ -301,41 +309,81 @@ enum Draw {
             return
         }
 
-        // Curved horizontal slice Genie deformation
-        let strips = 30
+        // Authentic macOS Aqua Genie Effect:
+        // 1) Bottom edge reaches & anchors into the upper rim of the Dock icon while side walls
+        //    form a smooth quintic S-curve funnel pointing straight into the icon neck.
+        // 2) The window slides down through that fixed curved funnel; slices below neckY have
+        //    already entered the icon (clipped at neckY with a tiny soft lip feather).
+        let strips = 200
         let imgH = CGFloat(windowImage.height)
         let imgW = CGFloat(windowImage.width)
         let stripSrcH = imgH / CGFloat(strips)
 
-        let topShiftP = easeInOutCubic(clamp((p - 0.18) / 0.82))
-        let botShiftP = easeOutCubic(clamp(p / 0.72))
+        let neckY = targetIconPoint.y + 13 // right inside upper body of the 46pt Dock icon
+        let neckHalfW: CGFloat = 15.0 // 30pt neck fits cleanly inside 46pt Notes icon
 
-        let topY = lerp(normalRect.maxY, targetIconPoint.y + 8, topShiftP)
-        let botY = lerp(normalRect.minY, targetIconPoint.y, botShiftP)
-        let curTotalH = max(4, topY - botY)
+        // Phase timings:
+        // - pinchP: straight sides bend into the hourglass S-funnel during first ~34%
+        // - botReach: bottom drops from normalRect.minY to neckY fast (~34%)
+        // - botSwallow: bottom keeps sliding past neckY so content isn't crushed vertically
+        // - topDrop: top edge glides down along the S-funnel walls into neckY
+        let pinchP = easeInOutCubic(clamp(p / 0.34))
+        let botReach = easeOutCubic(clamp(p / 0.34))
+        let botSwallow = easeInOutCubic(clamp((p - 0.14) / 0.86))
+        let topDrop = easeInOutCubic(clamp((p - 0.12) / 0.88))
+
+        let topY = lerp(normalRect.maxY, neckY, topDrop)
+        let virtualBotY = lerp(normalRect.minY, neckY, botReach) - normalRect.height * 0.58 * botSwallow
+        let curSpanH = max(12, topY - virtualBotY)
+
+        // Quintic smootherstep S-curve with zero 1st & 2nd derivatives at window top & icon neck
+        @inline(__always)
+        func smootherstep(_ t: CGFloat) -> CGFloat {
+            let x = clamp(t)
+            return x * x * x * (x * (x * 6 - 15) + 10)
+        }
+
+        let funnelTotalY = max(1, normalRect.maxY - neckY)
 
         ctx.saveGState()
-        ctx.setAlpha(clamp(1.0 - max(0, p - 0.75) / 0.25))
+        ctx.interpolationQuality = .high
+        // Clip cleanly at neckY so swallowed lower slices tuck inside the Dock icon
+        ctx.clip(to: CGRect(x: 0, y: neckY, width: 2000, height: 1200))
+        ctx.setAlpha(clamp(1.0 - max(0, p - 0.88) / 0.12))
 
         for s in 0..<strips {
-            // s=0 bottom, s=strips-1 top
+            // s=0 bottom edge of window, s=strips-1 top edge of window
             let frac0 = CGFloat(s) / CGFloat(strips)
             let frac1 = CGFloat(s + 1) / CGFloat(strips)
-            let midFrac = (frac0 + frac1) * 0.5
+            let dstY0 = virtualBotY + curSpanH * frac0
+            let dstY1 = virtualBotY + curSpanH * frac1
+            if dstY1 <= neckY { continue }
 
-            // Bottom shrinks into narrow funnel first while top narrows slightly behind it
-            let funnelDelay = midFrac * 0.42
-            let localSqueeze = easeInOutCubic(clamp((p - funnelDelay * 0.55) / (1.0 - funnelDelay * 0.55)))
-            let curvedWidthFactor = lerp(1.0, 0.08 + 0.16 * midFrac, localSqueeze)
-            let stripW = max(6, normalRect.width * curvedWidthFactor)
+            let dstMidY = (max(dstY0, neckY) + dstY1) * 0.5
+            let u = clamp((normalRect.maxY - dstMidY) / funnelTotalY)
+            let curve = smootherstep(u) * pinchP
 
-            let xShift = lerp(normalRect.midX, targetIconPoint.x, easeInOutCubic(clamp(localSqueeze * (1.15 - 0.25 * midFrac))))
-            let dstY0 = botY + curTotalH * frac0
-            let dstH = curTotalH * (frac1 - frac0) + 0.8
+            let leftX = lerp(normalRect.minX, targetIconPoint.x - neckHalfW, curve)
+            let rightX = lerp(normalRect.maxX, targetIconPoint.x + neckHalfW, curve)
+            let stripW = max(4, rightX - leftX)
+
+            let drawY0 = max(dstY0, neckY)
+            let drawH = (dstY1 - drawY0) + 0.65
+
+            // Soft 7pt feather right at the Dock icon lip
+            let entryDist = max(0, drawY0 - neckY)
+            let lipAlpha = entryDist < 7.0 ? clamp(0.25 + 0.75 * (entryDist / 7.0)) : 1.0
 
             let cropY = CGFloat(strips - 1 - s) * stripSrcH // CGImage cropping uses top-left origin
             if let slice = windowImage.cropping(to: CGRect(x: 0, y: cropY, width: imgW, height: stripSrcH)) {
-                ctx.draw(slice, in: CGRect(x: xShift - stripW / 2, y: dstY0, width: stripW, height: dstH))
+                if lipAlpha < 0.999 {
+                    ctx.saveGState()
+                    ctx.setAlpha(lipAlpha)
+                    ctx.draw(slice, in: CGRect(x: leftX, y: drawY0, width: stripW, height: drawH))
+                    ctx.restoreGState()
+                } else {
+                    ctx.draw(slice, in: CGRect(x: leftX, y: drawY0, width: stripW, height: drawH))
+                }
             }
         }
         ctx.restoreGState()
@@ -351,7 +399,10 @@ enum Draw {
         bounceOffset: CGFloat = 0,
         activeHighlightIndex: Int? = nil,
         labelIndex: Int? = nil,
-        labelText: String? = nil
+        labelText: String? = nil,
+        labelAlpha: CGFloat = 1.0,
+        pulseIndex: Int? = nil,
+        pulseScale: CGFloat = 1.0
     ) {
         let dockH: CGFloat = 68
         let dockRect = CGRect(x: center.x - width / 2, y: center.y - dockH / 2, width: width, height: dockH)
@@ -381,7 +432,9 @@ enum Draw {
             let cx = dockRect.minX + sidePad + slotW * (CGFloat(i) + 0.5)
             let isBouncing = (bounceIndex == i)
             let cy = center.y + 3 + (isBouncing ? bounceOffset : 0)
-            let iconRect = CGRect(x: cx - iconSz / 2, y: cy - iconSz / 2, width: iconSz, height: iconSz)
+            let s = (pulseIndex == i) ? pulseScale : 1.0
+            let sz = iconSz * s
+            let iconRect = CGRect(x: cx - sz / 2, y: cy - sz / 2, width: sz, height: sz)
 
             if activeHighlightIndex == i {
                 let glowRect = iconRect.insetBy(dx: -4, dy: -4)
@@ -405,17 +458,18 @@ enum Draw {
                 ctx.fillEllipse(in: CGRect(x: cx - 2.3, y: dockRect.minY + 4.5, width: 4.6, height: 4.6))
             }
 
-            if labelIndex == i, let badge = labelText {
+            if labelIndex == i, let badge = labelText, labelAlpha > 0.01 {
                 let bw: CGFloat = 138
                 let bh: CGFloat = 22
                 let bRect = CGRect(x: cx - bw / 2, y: dockRect.maxY + 8, width: bw, height: bh)
                 let bp = CGPath(roundedRect: bRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
                 ctx.saveGState()
+                ctx.setAlpha(clamp(labelAlpha))
                 ctx.setFillColor(Palette.activePill.cgColor)
                 ctx.addPath(bp)
                 ctx.fillPath()
-                ctx.restoreGState()
                 drawText(ctx: ctx, badge, at: CGPoint(x: bRect.midX, y: bRect.midY), size: 10.5, weight: .bold, color: Palette.activeText, centerX: true, centerY: true)
+                ctx.restoreGState()
             }
         }
     }
@@ -889,7 +943,7 @@ func generateDockMinimize4K(outputPath: String, lang: Language) {
                 "Genie Effect: clicking an active Dock icon smoothly minimizes and restores it",
                 "Ефект Джина: повторний клік по іконці плавно згортає та розгортає вікно"
             ),
-            pill: "v2.2.0"
+            pill: "v2.0"
         )
         Draw.drawGlassCard(ctx: ctx, rect: leftCard)
         Draw.drawGlassCard(ctx: ctx, rect: rightCard)
@@ -922,57 +976,68 @@ func generateDockMinimize4K(outputPath: String, lang: Language) {
         frameCtx.draw(staticBg, in: CGRect(x: 0, y: 0, width: pxW, height: pxH))
         frameCtx.scaleBy(x: scale, y: scale)
 
-        // LEFT: Minimize
+        // LEFT: Minimize (true Genie into Notes icon)
         var lProgress: CGFloat = 0
         var lCursor = CGPoint(x: leftCard.midX - 45, y: leftCard.midY + 25)
         var lClick = false
         var lRipple: CGFloat = 0
         var lBounce: CGFloat = 0
+        var lPulse: CGFloat = 1.0
 
-        if t < 0.24 {
-            let p = easeInOutCubic(t / 0.24)
+        if t < 0.22 {
+            let p = easeInOutCubic(t / 0.22)
             lCursor = CGPoint(x: lerp(leftCard.midX - 45, notesIconPosL.x, p), y: lerp(leftCard.midY + 25, notesIconPosL.y, p))
-        } else if t < 0.34 {
+        } else if t < 0.32 {
             lCursor = notesIconPosL
-            lClick = (t >= 0.26 && t <= 0.32)
-            lRipple = clamp((t - 0.26) / 0.08)
-            lBounce = sin(clamp((t - 0.25) / 0.09) * .pi) * 7
-        } else if t < 0.68 {
+            lClick = (t >= 0.24 && t <= 0.30)
+            lRipple = clamp((t - 0.24) / 0.08)
+            lBounce = sin(clamp((t - 0.23) / 0.09) * .pi) * 6
+        } else if t < 0.74 {
             lCursor = notesIconPosL
-            lProgress = clamp((t - 0.34) / 0.34)
+            lProgress = clamp((t - 0.32) / 0.42)
+            if t >= 0.66 {
+                lPulse = 1.0 + 0.09 * sin(clamp((t - 0.66) / 0.14) * .pi)
+            }
         } else {
             lCursor = notesIconPosL
             lProgress = 1.0
+            if t < 0.80 {
+                lPulse = 1.0 + 0.09 * sin(clamp((t - 0.66) / 0.14) * .pi)
+            }
         }
 
-        Draw.drawRealDock(ctx: frameCtx, center: leftDockCenter, width: 420, icons: dockIcons, runningIndices: [0, 1, 2, 3, 4], bounceIndex: 2, bounceOffset: lBounce, activeHighlightIndex: 2)
+        Draw.drawRealDock(ctx: frameCtx, center: leftDockCenter, width: 420, icons: dockIcons, runningIndices: [0, 1, 2, 3, 4], bounceIndex: 2, bounceOffset: lBounce, activeHighlightIndex: 2, pulseIndex: 2, pulseScale: lPulse)
         Draw.drawGenieWarpedWindow(ctx: frameCtx, windowImage: winImg, normalRect: leftWinRect, targetIconPoint: notesIconPosL, progress: lProgress)
         Draw.drawCursor(ctx: frameCtx, at: lCursor, clicking: lClick, rippleProgress: lRipple)
 
-        // RIGHT: Restore
+        // RIGHT: Restore (true Genie emerging out of Notes icon)
         var rProgress: CGFloat = 1.0
         var rCursor = CGPoint(x: notesIconPosR.x + 45, y: notesIconPosR.y + 30)
         var rClick = false
         var rRipple: CGFloat = 0
         var rBounce: CGFloat = 0
+        var rPulse: CGFloat = 1.0
 
-        if t < 0.20 {
-            let p = easeInOutCubic(t / 0.20)
+        if t < 0.18 {
+            let p = easeInOutCubic(t / 0.18)
             rCursor = CGPoint(x: lerp(notesIconPosR.x + 45, notesIconPosR.x, p), y: lerp(notesIconPosR.y + 30, notesIconPosR.y, p))
-        } else if t < 0.30 {
+        } else if t < 0.28 {
             rCursor = notesIconPosR
-            rClick = (t >= 0.22 && t <= 0.28)
-            rRipple = clamp((t - 0.22) / 0.08)
-            rBounce = sin(clamp((t - 0.21) / 0.09) * .pi) * 7
-        } else if t < 0.64 {
+            rClick = (t >= 0.20 && t <= 0.26)
+            rRipple = clamp((t - 0.20) / 0.08)
+            rBounce = sin(clamp((t - 0.19) / 0.09) * .pi) * 6
+        } else if t < 0.70 {
             rCursor = notesIconPosR
-            rProgress = 1.0 - clamp((t - 0.30) / 0.34)
+            rProgress = 1.0 - clamp((t - 0.28) / 0.42)
+            if t < 0.40 {
+                rPulse = 1.0 + 0.08 * sin(clamp((t - 0.28) / 0.12) * .pi)
+            }
         } else {
             rCursor = notesIconPosR
             rProgress = 0.0
         }
 
-        Draw.drawRealDock(ctx: frameCtx, center: rightDockCenter, width: 420, icons: dockIcons, runningIndices: [0, 1, 2, 3, 4], bounceIndex: 2, bounceOffset: rBounce, activeHighlightIndex: 2)
+        Draw.drawRealDock(ctx: frameCtx, center: rightDockCenter, width: 420, icons: dockIcons, runningIndices: [0, 1, 2, 3, 4], bounceIndex: 2, bounceOffset: rBounce, activeHighlightIndex: 2, pulseIndex: 2, pulseScale: rPulse)
         Draw.drawGenieWarpedWindow(ctx: frameCtx, windowImage: winImg, normalRect: rightWinRect, targetIconPoint: notesIconPosR, progress: rProgress)
         Draw.drawCursor(ctx: frameCtx, at: rCursor, clicking: rClick, rippleProgress: rRipple)
 
@@ -1026,13 +1091,13 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
                 "Red close button fully quits apps (⌘Q) while keeping excluded apps in background",
                 "Червоний хрестик завершує програму повністю (⌘Q), залишаючи винятки у фоні"
             ),
-            pill: "v2.2.0"
+            pill: "v2.0"
         )
         Draw.drawGlassCard(ctx: ctx, rect: leftCard)
         Draw.drawGlassCard(ctx: ctx, rect: rightCard, highlightStroke: NSColor(white: 1.0, alpha: 0.28))
 
         Draw.drawText(ctx: ctx, lang.t("СТАНДАРТНАЯ MACOS", "DEFAULT MACOS", "СТАНДАРТНА MACOS"), at: CGPoint(x: leftCard.midX, y: leftCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.coralDot, centerX: true, centerY: true)
-        Draw.drawText(ctx: ctx, lang.t("С DOCKFLOW v2.2.0", "WITH DOCKFLOW v2.2.0", "З DOCKFLOW v2.2.0"), at: CGPoint(x: rightCard.midX, y: rightCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.greenDot, centerX: true, centerY: true)
+        Draw.drawText(ctx: ctx, lang.t("С DOCKFLOW v2.0", "WITH DOCKFLOW v2.0", "З DOCKFLOW v2.0"), at: CGPoint(x: rightCard.midX, y: rightCard.maxY - 34), size: 12.5, weight: .bold, color: Palette.greenDot, centerX: true, centerY: true)
     }
 
     let url = URL(fileURLWithPath: outputPath)
@@ -1042,13 +1107,42 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
 
     let lWinRect = CGRect(x: leftCard.midX - 185, y: leftCard.minY + 228, width: 370, height: 225)
     let rWinRect = CGRect(x: rightCard.midX - 185, y: rightCard.minY + 228, width: 370, height: 225)
-    let lCloseBtn = CGPoint(x: lWinRect.minX + 18.5, y: lWinRect.maxY - 17.5)
-    let rCloseBtn = CGPoint(x: rWinRect.minX + 18.5, y: rWinRect.maxY - 17.5)
+    let lCloseBtn = CGPoint(x: lWinRect.minX + 18.5, y: lWinRect.maxY - 17.2)
+    let rCloseBtn = CGPoint(x: rWinRect.minX + 18.5, y: rWinRect.maxY - 17.2)
     let lDockCenter = CGPoint(x: leftCard.midX, y: leftCard.minY + 80)
     let rDockCenter = CGPoint(x: rightCard.midX, y: rightCard.minY + 80)
 
     let cs = CGColorSpace(name: CGColorSpace.sRGB)!
     let frameCtx = CGContext(data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: pxW * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+
+    @inline(__always)
+    func drawCloseHoverCross(ctx: CGContext, at pt: CGPoint, alpha: CGFloat) {
+        guard alpha > 0.01 else { return }
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        ctx.setStrokeColor(NSColor(red: 0.30, green: 0.04, blue: 0.03, alpha: 0.92).cgColor)
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        let d: CGFloat = 2.6
+        ctx.move(to: CGPoint(x: pt.x - d, y: pt.y - d))
+        ctx.addLine(to: CGPoint(x: pt.x + d, y: pt.y + d))
+        ctx.move(to: CGPoint(x: pt.x - d, y: pt.y + d))
+        ctx.addLine(to: CGPoint(x: pt.x + d, y: pt.y - d))
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    @inline(__always)
+    func drawClosingWindow(ctx: CGContext, image: CGImage, baseRect: CGRect, alpha: CGFloat, scale s: CGFloat) {
+        guard alpha > 0.01 else { return }
+        let w = baseRect.width * s
+        let h = baseRect.height * s
+        let rect = CGRect(x: baseRect.midX - w / 2, y: baseRect.midY - h / 2, width: w, height: h)
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        ctx.draw(image, in: rect)
+        ctx.restoreGState()
+    }
 
     for f in 0..<frameCount {
         let t = CGFloat(f) / CGFloat(frameCount)
@@ -1059,9 +1153,11 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
 
         var lWinAlpha: CGFloat = 1.0
         var rWinAlpha: CGFloat = 1.0
+        var winScale: CGFloat = 1.0
         var rRunning = [0, 1, 2, 3] // idx 1 = Safari, idx 2 = Telegram
         var click = false
         var ripple: CGFloat = 0
+        var hoverAlpha: CGFloat = 0
         var lCursor = CGPoint(x: lWinRect.midX, y: lWinRect.midY)
         var rCursor = CGPoint(x: rWinRect.midX, y: rWinRect.midY)
 
@@ -1069,39 +1165,37 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
             let p = easeInOutCubic(t / 0.24)
             lCursor = CGPoint(x: lerp(lWinRect.midX, lCloseBtn.x, p), y: lerp(lWinRect.midY, lCloseBtn.y, p))
             rCursor = CGPoint(x: lerp(rWinRect.midX, rCloseBtn.x, p), y: lerp(rWinRect.midY, rCloseBtn.y, p))
+            if t > 0.19 { hoverAlpha = clamp((t - 0.19) / 0.05) }
         } else if t < 0.36 {
             lCursor = lCloseBtn
             rCursor = rCloseBtn
+            hoverAlpha = 1.0
             click = (t >= 0.28 && t <= 0.34)
             ripple = clamp((t - 0.28) / 0.08)
         } else if t < 0.56 {
-            let p = easeInOutCubic((t - 0.36) / 0.20)
+            let p = easeOutCubic((t - 0.36) / 0.20)
             lWinAlpha = 1.0 - p
             rWinAlpha = 1.0 - p
-            lCursor = CGPoint(x: lCloseBtn.x + 12 * p, y: lCloseBtn.y - 18 * p)
-            rCursor = CGPoint(x: rCloseBtn.x + 12 * p, y: rCloseBtn.y - 18 * p)
+            winScale = lerp(1.0, 0.90, p)
+            hoverAlpha = max(0, 1.0 - p * 2.5)
+            lCursor = CGPoint(x: lCloseBtn.x + 10 * p, y: lCloseBtn.y - 14 * p)
+            rCursor = CGPoint(x: rCloseBtn.x + 10 * p, y: rCloseBtn.y - 14 * p)
             if t > 0.44 { rRunning = [0, 2, 3] } // Safari completely quit! Telegram stays!
         } else {
             lWinAlpha = 0
             rWinAlpha = 0
+            winScale = 0.90
             rRunning = [0, 2, 3]
-            lCursor = CGPoint(x: lCloseBtn.x + 12, y: lCloseBtn.y - 18)
-            rCursor = CGPoint(x: rCloseBtn.x + 12, y: rCloseBtn.y - 18)
+            lCursor = CGPoint(x: lCloseBtn.x + 10, y: lCloseBtn.y - 14)
+            rCursor = CGPoint(x: rCloseBtn.x + 10, y: rCloseBtn.y - 14)
         }
 
-        if lWinAlpha > 0.01 {
-            frameCtx.saveGState()
-            frameCtx.setAlpha(lWinAlpha)
-            frameCtx.draw(safariImg, in: lWinRect)
-            frameCtx.restoreGState()
-        }
-        if rWinAlpha > 0.01 {
-            frameCtx.saveGState()
-            frameCtx.setAlpha(rWinAlpha)
-            frameCtx.draw(safariImg, in: rWinRect)
-            frameCtx.restoreGState()
-        }
+        drawClosingWindow(ctx: frameCtx, image: safariImg, baseRect: lWinRect, alpha: lWinAlpha, scale: winScale)
+        drawCloseHoverCross(ctx: frameCtx, at: lCloseBtn, alpha: hoverAlpha)
+        drawClosingWindow(ctx: frameCtx, image: safariImg, baseRect: rWinRect, alpha: rWinAlpha, scale: winScale)
+        drawCloseHoverCross(ctx: frameCtx, at: rCloseBtn, alpha: hoverAlpha)
 
+        let badgeAlpha = t > 0.45 ? easeOutCubic(clamp((t - 0.45) / 0.10)) : 0.0
         Draw.drawRealDock(ctx: frameCtx, center: lDockCenter, width: 370, icons: dockIcons, runningIndices: [0, 1, 2, 3])
         Draw.drawRealDock(
             ctx: frameCtx,
@@ -1109,8 +1203,9 @@ func generateQuitOnClose4K(outputPath: String, lang: Language) {
             width: 370,
             icons: dockIcons,
             runningIndices: rRunning,
-            labelIndex: t > 0.48 ? 2 : nil,
-            labelText: lang.t("Telegram • В фоне", "Telegram • In Background", "Telegram • У фоні")
+            labelIndex: t > 0.45 ? 2 : nil,
+            labelText: lang.t("Telegram • В фоне", "Telegram • In Background", "Telegram • У фоні"),
+            labelAlpha: badgeAlpha
         )
 
         // Status chips appear cleanly after Safari window finishes closing
@@ -1415,10 +1510,18 @@ MainActor.assumeIsolated {
 
     let uiOnly = CommandLine.arguments.contains("--ui-only")
     let ukOnly = CommandLine.arguments.contains("--uk-only")
+    let gif23Only = CommandLine.arguments.contains("--gif23-only")
     print("Rendering 1080p GIFs matching DockFlow...")
     if ukOnly {
         generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_uk.gif", lang: .uk)
         generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_uk.gif", lang: .uk)
+        generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_uk.gif", lang: .uk)
+    } else if gif23Only {
+        generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_ru.gif", lang: .ru)
+        generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_en.gif", lang: .en)
+        generateDockMinimize4K(outputPath: "\(assetsDir)/demo_dock_minimize_uk.gif", lang: .uk)
+        generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_ru.gif", lang: .ru)
+        generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_en.gif", lang: .en)
         generateQuitOnClose4K(outputPath: "\(assetsDir)/demo_quit_on_close_uk.gif", lang: .uk)
     } else {
         generateUIFlow4K(outputPath: "\(assetsDir)/demo_ui_flow_ru.gif", lang: .ru)
