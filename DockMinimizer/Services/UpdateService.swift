@@ -90,7 +90,7 @@ final class UpdateService: ObservableObject {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             currentVersion = version
         } else {
-            currentVersion = "2.2.0"
+            currentVersion = "2.5.0"
         }
 
         if let savedPolicy = UserDefaults.standard.string(forKey: checkPolicyKey),
@@ -240,12 +240,35 @@ final class UpdateService: ObservableObject {
         }
     }
 
-    /// Installs the verified DMG onto `Bundle.main.bundlePath` using a private 0700 staging directory.
+    /// Resolves a writable `.app` target path before launching the updater helper.
+    static func resolveWritableInstallTarget(
+        bundlePath: String = Bundle.main.bundlePath,
+        applicationsDir: String = "/Applications"
+    ) throws -> String {
+        let candidate: String
+        if bundlePath.hasPrefix("/Volumes/") || bundlePath.contains("/AppTranslocation/") {
+            candidate = (applicationsDir as NSString).appendingPathComponent("DockFlow.app")
+        } else {
+            candidate = bundlePath
+        }
+
+        let fm = FileManager.default
+        let parentDir = (candidate as NSString).deletingLastPathComponent
+        guard fm.isWritableFile(atPath: parentDir) else {
+            throw UpdateError.installLocationNotWritable
+        }
+        if fm.fileExists(atPath: candidate), !fm.isWritableFile(atPath: candidate) {
+            throw UpdateError.installLocationNotWritable
+        }
+        return candidate
+    }
+
+    /// Installs the verified DMG onto a writable target path using a private 0700 staging directory.
     func applyUpdateAndRestart(dmgPath: String) throws {
+        let targetAppPath = try Self.resolveWritableInstallTarget()
         let dmgURL = URL(fileURLWithPath: dmgPath)
         let stageDirURL = dmgURL.deletingLastPathComponent()
         let scriptURL = stageDirURL.appendingPathComponent("updater.sh")
-        let targetAppPath = Bundle.main.bundlePath
 
         let scriptContent = """
         #!/bin/bash
@@ -400,6 +423,7 @@ enum UpdateError: LocalizedError {
     case stagingDirectoryError
     case checksumMissing
     case checksumMismatch
+    case installLocationNotWritable
 
     var errorDescription: String? {
         switch self {
@@ -415,6 +439,8 @@ enum UpdateError: LocalizedError {
             return L10n.updateChecksumMissingError
         case .checksumMismatch:
             return L10n.updateChecksumMismatchError
+        case .installLocationNotWritable:
+            return L10n.updateLocationNotWritableError
         }
     }
 }

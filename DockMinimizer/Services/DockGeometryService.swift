@@ -36,7 +36,9 @@ final class DockGeometryService {
 
     private var dockObserver: AXObserver?
     private var observedDockPID: pid_t = 0
+    private let observedPIDLock = OSAllocatedUnfairLock<pid_t>(initialState: 0)
     private var lastSyncRefreshNs: UInt64 = 0
+    private var pendingRefreshWorkItem: DispatchWorkItem?
 
     private init() {
         refreshDisplayBounds()
@@ -85,15 +87,22 @@ final class DockGeometryService {
 
     func scheduleRefresh() {
         refreshQueue.async { [weak self] in
-            _ = self?.performRefreshSync()
+            guard let self else { return }
+            self.pendingRefreshWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                _ = self?.performRefreshSync()
+            }
+            self.pendingRefreshWorkItem = work
+            // Coalesce bursty Dock AX notifications into a single IPC refresh after animations settle
+            self.refreshQueue.asyncAfter(deadline: .now() + 0.10, execute: work)
         }
     }
 
     func rebuildObserverIfTrusted() {
-        refreshQueue.async { [weak self] in
+        DispatchQueue.main.async { [weak self] in
             self?.attachObserverIfNeeded()
-            _ = self?.performRefreshSync()
         }
+        scheduleRefresh()
     }
 
     // MARK: - Observers
@@ -120,7 +129,7 @@ final class DockGeometryService {
             object: nil
         )
 
-        refreshQueue.async { [weak self] in
+        DispatchQueue.main.async { [weak self] in
             self?.attachObserverIfNeeded()
         }
     }
@@ -133,10 +142,10 @@ final class DockGeometryService {
     @objc private func workspaceAppsChanged(_ notification: Notification) {
         if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
            app.bundleIdentifier == "com.apple.dock" {
-            refreshQueue.async { [weak self] in
-                self?.detachObserver()
+            DispatchQueue.main.async { [weak self] in
+                self?.detachObserverOnMain()
                 self?.attachObserverIfNeeded()
-                _ = self?.performRefreshSync()
+                self?.scheduleRefresh()
             }
         } else {
             scheduleRefresh()
@@ -144,6 +153,13 @@ final class DockGeometryService {
     }
 
     private func attachObserverIfNeeded() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.attachObserverIfNeeded()
+            }
+            return
+        }
+
         guard AXIsProcessTrusted(),
               let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
             return
@@ -154,7 +170,7 @@ final class DockGeometryService {
             return
         }
 
-        detachObserver()
+        detachObserverOnMain()
 
         var observer: AXObserver?
         guard AXObserverCreate(pid, dockObserverCallback, &observer) == .success,
@@ -172,21 +188,41 @@ final class DockGeometryService {
             kAXUIElementDestroyedNotification as String
         ]
 
+        var registeredCount = 0
         for notif in notifications {
-            AXObserverAddNotification(axObserver, dockRef, notif as CFString, selfPtr)
+            let err = AXObserverAddNotification(axObserver, dockRef, notif as CFString, selfPtr)
+            if err == .success || err == .notificationAlreadyRegistered {
+                registeredCount += 1
+            }
+        }
+
+        guard registeredCount > 0 else {
+            return
         }
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(axObserver), .commonModes)
         dockObserver = axObserver
         observedDockPID = pid
+        observedPIDLock.withLock { $0 = pid }
     }
 
-    private func detachObserver() {
+    private func detachObserverOnMain() {
         if let observer = dockObserver {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
             dockObserver = nil
         }
         observedDockPID = 0
+        observedPIDLock.withLock { $0 = 0 }
+    }
+
+    private func detachObserver() {
+        if Thread.isMainThread {
+            detachObserverOnMain()
+        } else {
+            DispatchQueue.main.sync {
+                detachObserverOnMain()
+            }
+        }
     }
 
     // MARK: - Refresh Logic
@@ -197,12 +233,21 @@ final class DockGeometryService {
     }
 
     private func performRefreshSync() -> DockGeometrySnapshot {
-        let displays = Self.activeDisplayBounds()
+        var displays = stateLock.withLock { $0.displayBounds }
+        if displays.isEmpty {
+            displays = Self.activeDisplayBounds()
+        }
         guard AXIsProcessTrusted(),
               let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
             let empty = DockGeometrySnapshot(dockBounds: .zero, items: [], displayBounds: displays)
             stateLock.withLock { $0 = empty }
             return empty
+        }
+
+        if observedPIDLock.withLock({ $0 }) != dockApp.processIdentifier {
+            DispatchQueue.main.async { [weak self] in
+                self?.attachObserverIfNeeded()
+            }
         }
 
         let dockRef = AXUIElementCreateApplication(dockApp.processIdentifier)

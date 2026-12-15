@@ -88,8 +88,8 @@ private struct GraphitePressButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? pressedOpacity : 1.0)
             .animation(
                 configuration.isPressed
-                    ? .spring(response: 0.16, dampingFraction: 0.85)
-                    : .spring(response: 0.30, dampingFraction: 0.76),
+                    ? .spring(response: 0.13, dampingFraction: 0.86)
+                    : .spring(response: 0.22, dampingFraction: 0.80),
                 value: configuration.isPressed
             )
     }
@@ -121,14 +121,12 @@ private struct GraphiteToggleButtonStyle: ButtonStyle {
                 Capsule(style: .continuous)
                     .fill(isOn ? theme.activeText : Color.white.opacity(0.95))
                     .frame(width: knobWidth, height: 14)
-                    .shadow(color: .black.opacity(0.22), radius: 1.5, x: 0, y: 0.8)
                     .offset(x: knobOffset)
             )
             .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-            .animation(.easeOut(duration: 0.22), value: isOn)
-            .animation(.easeOut(duration: 0.14), value: isHovered)
-            .animation(.spring(response: 0.28, dampingFraction: 0.78), value: configuration.isPressed)
-            .animation(.spring(response: 0.32, dampingFraction: 0.78), value: isOn)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(.spring(response: 0.14, dampingFraction: 0.84), value: configuration.isPressed)
+            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isOn)
     }
 }
 
@@ -205,7 +203,7 @@ private struct GraphiteToggle: View {
 
     var body: some View {
         Button(action: {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
                 isOn.toggle()
             }
         }) {
@@ -298,6 +296,8 @@ struct SettingsView: View {
     @ObservedObject private var dockMonitor = DockMonitor.shared
     @ObservedObject private var exclusionManager = AppExclusionManager.shared
     @ObservedObject private var hapticService = HapticFeedbackService.shared
+    @ObservedObject private var captureClipboardService = ScreenCaptureClipboardService.shared
+    @ObservedObject private var pauseManager = PauseManager.shared
     @ObservedObject private var logService = LogService.shared
     @ObservedObject private var updateService = UpdateService.shared
 
@@ -339,17 +339,17 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.2.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.5.0"
     }
 
     private var tabBlurTransition: AnyTransition {
         .asymmetric(
             insertion: .modifier(
-                active: BlurFadeModifier(blurRadius: 3.5, opacity: 0, yOffset: 5, scale: 0.988),
+                active: BlurFadeModifier(blurRadius: 2.0, opacity: 0, yOffset: 4, scale: 0.99),
                 identity: BlurFadeModifier(blurRadius: 0, opacity: 1, yOffset: 0, scale: 1.0)
             ),
             removal: .modifier(
-                active: BlurFadeModifier(blurRadius: 3.0, opacity: 0, yOffset: -3, scale: 0.992),
+                active: BlurFadeModifier(blurRadius: 1.8, opacity: 0, yOffset: -2, scale: 0.994),
                 identity: BlurFadeModifier(blurRadius: 0, opacity: 1, yOffset: 0, scale: 1.0)
             )
         )
@@ -390,8 +390,7 @@ struct SettingsView: View {
         }
         .frame(width: 446)
         .frame(height: fixedCanvasHeight != nil ? uiState.targetTotalHeight : nil, alignment: .top)
-        .blur(radius: uiState.isPanelPresented ? 0 : 3.0)
-        .scaleEffect(uiState.isPanelPresented ? 1.0 : 0.985, anchor: .top)
+        .scaleEffect(uiState.isPanelPresented ? 1.0 : 0.975, anchor: .top)
         .opacity(uiState.isPanelPresented ? 1.0 : 0.0)
         .onAppear {
             launchAtLoginManager.refreshStatus()
@@ -403,6 +402,9 @@ struct SettingsView: View {
             onContentChanged?()
         }
         .onChange(of: updateService.updateAvailable) { _, _ in
+            onContentChanged?()
+        }
+        .onChange(of: pauseManager.isPaused) { _, _ in
             onContentChanged?()
         }
 
@@ -458,7 +460,7 @@ struct SettingsView: View {
         if let onSelectTab {
             onSelectTab(tab)
         } else {
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
+            withAnimation(.timingCurve(0.20, 1.0, 0.32, 1.0, duration: 0.24)) {
                 uiState.selectedTab = tab
             }
         }
@@ -523,6 +525,16 @@ struct SettingsView: View {
                 GraphiteToggle(isOn: $hapticService.isEnabled, theme: theme)
             }
 
+            GraphiteRuleCard(
+                title: L10n.autoClipboardTitle,
+                subtitle: L10n.autoClipboardSubtitle,
+                theme: theme
+            ) {
+                GraphiteToggle(isOn: $captureClipboardService.isEnabled, theme: theme)
+            }
+
+            pauseRuleCard
+
             // Middle-Click Segmented Selector (Refined I3 Glider)
             VStack(alignment: .leading, spacing: 7) {
                 Text(L10n.middleClickTitle)
@@ -557,7 +569,7 @@ struct SettingsView: View {
     private func middleOptionButton(_ tag: String, title: String) -> some View {
         let isSelected = middleClickAction == tag
         return Button(action: {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
                 middleClickAction = tag
             }
         }) {
@@ -853,26 +865,44 @@ struct SettingsView: View {
                 rowDivider
 
                 systemRow(title: L10n.updatePolicyTitle) {
-                    Picker("", selection: $updateService.checkPolicy) {
+                    Menu {
                         ForEach(UpdateCheckPolicy.allCases, id: \.self) { policy in
-                            Text(policy.displayName).tag(policy)
+                            Button(action: {
+                                updateService.checkPolicy = policy
+                            }) {
+                                if updateService.checkPolicy == policy {
+                                    Label(policy.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(policy.displayName)
+                                }
+                            }
                         }
+                    } label: {
+                        menuPillLabel(updateService.checkPolicy.displayName)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
+                    .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
 
                 rowDivider
 
                 systemRow(title: L10n.languageTitle) {
-                    Picker("", selection: $lm.currentLanguage) {
+                    Menu {
                         ForEach(AppLanguage.allCases) { lang in
-                            Text(lang.displayName).tag(lang)
+                            Button(action: {
+                                lm.currentLanguage = lang
+                            }) {
+                                if lm.currentLanguage == lang {
+                                    Label(lang.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(lang.displayName)
+                                }
+                            }
                         }
+                    } label: {
+                        menuPillLabel(lm.currentLanguage.displayName)
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
+                    .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
 
@@ -906,7 +936,30 @@ struct SettingsView: View {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .stroke(theme.wellBorder, lineWidth: 1)
             )
+
+            pauseRuleCard
         }
+    }
+
+    private func menuPillLabel(_ text: String) -> some View {
+        HStack(spacing: 5) {
+            Text(text)
+                .font(theme.bodyFont(11.5, weight: .medium))
+                .foregroundColor(theme.primaryText)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundColor(theme.secondaryText)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(theme.wellFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .stroke(theme.wellBorder, lineWidth: 1)
+        )
     }
 
     private func systemRow<Trailing: View>(title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
@@ -931,7 +984,101 @@ struct SettingsView: View {
             .padding(.leading, 13)
     }
 
-    // MARK: Unified Footer
+    // MARK: Standalone Pause Card & Unified Footer
+
+    private var pauseRuleCard: some View {
+        let isPaused = pauseManager.isPaused
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isPaused ? L10n.pausedBannerTitle : L10n.pauseCardTitle)
+                    .font(theme.bodyFont(12.5, weight: .semibold))
+                    .foregroundColor(theme.primaryText)
+
+                if isPaused {
+                    if pauseManager.resumeDate != nil {
+                        if fixedCanvasHeight != nil && uiState.isPanelPresented {
+                            TimelineView(.periodic(from: .now, by: 30)) { context in
+                                pauseRemainingSubtitle(now: context.date)
+                            }
+                        } else {
+                            pauseRemainingSubtitle(now: Date())
+                        }
+                    } else {
+                        Text(L10n.pausedIndefiniteSubtitle)
+                            .font(theme.bodyFont(11, weight: .medium))
+                            .foregroundColor(theme.axMissingDot)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text(L10n.pauseCardSubtitle)
+                        .font(theme.bodyFont(11))
+                        .foregroundColor(theme.secondaryText)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if isPaused {
+                Button(action: {
+                    withAnimation(.timingCurve(0.20, 1.0, 0.32, 1.0, duration: 0.22)) {
+                        PauseManager.shared.resume(manual: true)
+                    }
+                }) {
+                    Text(L10n.resumeShort)
+                        .font(theme.bodyFont(11.5, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(theme.activeFill)
+                        )
+                        .foregroundColor(theme.activeText)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(GraphitePressButtonStyle())
+            } else {
+                Menu {
+                    ForEach(PauseDuration.allCases) { duration in
+                        if duration == .indefinite {
+                            Divider()
+                        }
+                        Button(duration.displayName) {
+                            withAnimation(.timingCurve(0.20, 1.0, 0.32, 1.0, duration: 0.22)) {
+                                PauseManager.shared.pause(for: duration)
+                            }
+                        }
+                    }
+                } label: {
+                    menuPillLabel(L10n.pauseShort)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isPaused ? theme.axMissingDot.opacity(colorScheme == .dark ? 0.12 : 0.10) : theme.wellFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(isPaused ? theme.axMissingDot.opacity(0.42) : theme.wellBorder, lineWidth: 1)
+        )
+    }
+
+    private func pauseRemainingSubtitle(now: Date) -> some View {
+        let clock = pauseManager.formattedResumeClock() ?? "--:--"
+        let mins = pauseManager.remainingMinutes(now: now) ?? 0
+        return Text(L10n.pausedUntilSubtitle(clock: clock, minutes: mins))
+            .font(theme.bodyFont(11, weight: .medium))
+            .foregroundColor(theme.axMissingDot)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
     private var footerBar: some View {
         VStack(spacing: 9) {

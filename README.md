@@ -7,7 +7,7 @@
 <br/>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v2.2.0-ECECEC?style=for-the-badge&labelColor=1F1522" alt="Release v2.2.0" />
+  <img src="https://img.shields.io/badge/Release-v2.5.0-ECECEC?style=for-the-badge&labelColor=1F1522" alt="Release v2.5.0" />
   <img src="https://img.shields.io/badge/macOS-14.0%2B-ECECEC?style=for-the-badge&logo=apple&logoColor=white&labelColor=1F1522" alt="macOS 14.0+" />
   <img src="https://img.shields.io/badge/Apple_Silicon-arm64-ECECEC?style=for-the-badge&labelColor=1F1522" alt="Apple Silicon" />
   <img src="https://img.shields.io/badge/CPU_Idle-0.0%25-4ADE80?style=for-the-badge&labelColor=1F1522" alt="0.0% Idle CPU" />

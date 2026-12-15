@@ -36,8 +36,14 @@ final class DockMonitor: ObservableObject {
         var eventTap: CFMachPort?
         var runLoopSource: CFRunLoopSource?
         var tapRunLoop: CFRunLoop?
+        var isStartingTap: Bool = false
         var suppressedLeftUpUntilNs: UInt64 = 0
         var suppressedOtherUpUntilNs: UInt64 = 0
+        var genieMinimizeEnabled: Bool = true
+        var quitOnCloseButton: Bool = true
+        var middleClickAction: String = "newWindow"
+        var isPaused: Bool = false
+        var newWindowKeyCode: CGKeyCode = 0x2D
     }
 
     private let tapLock = OSAllocatedUnfairLock<TapState>(initialState: TapState())
@@ -54,18 +60,96 @@ final class DockMonitor: ObservableObject {
     @Published var isFullyFunctional: Bool = false
 
     private init() {
+        refreshCachedPreferences()
+        refreshNewWindowKeyCode()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(userDefaultsDidChange),
+            name: UserDefaults.didChangeNotification,
+            object: nil
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(accessibilityTrustDidChange),
+            name: NSNotification.Name("com.apple.accessibility.api"),
+            object: nil
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(keyboardInputSourceDidChange),
+            name: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+            object: nil
+        )
+        tapLock.withLock { $0.isPaused = PauseManager.shared.isPausedNow }
         _ = DockGeometryService.shared
         tryStartEventTap()
         startPermissionCheckTimer()
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         permissionCheckTimer?.invalidate()
         stopEventTap()
     }
 
+    @objc private func userDefaultsDidChange() {
+        refreshCachedPreferences()
+    }
+
+    @objc private func keyboardInputSourceDidChange() {
+        refreshNewWindowKeyCode()
+    }
+
+    private func refreshNewWindowKeyCode() {
+        let resolveBlock = { [weak self] in
+            guard let self else { return }
+            let code = Self.virtualKeyCodeForASCIIChar("n") ?? 0x2D
+            self.tapLock.withLock { $0.newWindowKeyCode = code }
+        }
+        if Thread.isMainThread {
+            resolveBlock()
+        } else {
+            DispatchQueue.main.async(execute: resolveBlock)
+        }
+    }
+
+    @objc private func accessibilityTrustDidChange() {
+        // System delivers AX changes asynchronously after toggle; slight delay lets TCC settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.checkPermissionState()
+        }
+    }
+
+    private func refreshCachedPreferences() {
+        let defaults = UserDefaults.standard
+        let genie = defaults.object(forKey: "genieMinimizeEnabled") == nil || defaults.bool(forKey: "genieMinimizeEnabled")
+        let quitClose = defaults.object(forKey: "quitOnCloseButton") == nil || defaults.bool(forKey: "quitOnCloseButton")
+        let middle = defaults.string(forKey: "middleClickAction") ?? "newWindow"
+        tapLock.withLock { state in
+            state.genieMinimizeEnabled = genie
+            state.quitOnCloseButton = quitClose
+            state.middleClickAction = middle
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        tapLock.withLock { state in
+            state.isPaused = paused
+            state.suppressedLeftUpUntilNs = 0
+            state.suppressedOtherUpUntilNs = 0
+            if let tap = state.eventTap {
+                CGEvent.tapEnable(tap: tap, enable: !paused)
+            }
+        }
+        if !paused {
+            tryStartEventTap()
+        }
+    }
+
     func reenableTap() {
         tapLock.withLock { state in
+            guard !state.isPaused else { return }
             if let tap = state.eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
@@ -81,10 +165,10 @@ final class DockMonitor: ObservableObject {
 
     private func checkPermissionState(isInitial: Bool = false) {
         let trusted = AXIsProcessTrusted()
-        let hasTap = tapLock.withLock { $0.eventTap != nil }
+        let hasTapOrStarting = tapLock.withLock { $0.eventTap != nil || $0.isStartingTap }
 
         DispatchQueue.main.async { [weak self] in
-            self?.isFullyFunctional = trusted && hasTap
+            self?.isFullyFunctional = trusted && hasTapOrStarting
         }
 
         if trusted != lastPermissionState || isInitial {
@@ -102,13 +186,13 @@ final class DockMonitor: ObservableObject {
         }
 
         if trusted {
-            if !hasTap {
+            if !hasTapOrStarting {
                 LogService.shared.log(category: "DockMonitor", message: "Accessibility permission granted, starting eventTap")
                 tryStartEventTap()
             } else {
                 reenableTap()
             }
-        } else if hasTap {
+        } else if hasTapOrStarting {
             LogService.shared.log(level: .warning, category: "DockMonitor", message: "Accessibility permission revoked, stopping eventTap")
             stopEventTap()
         }
@@ -129,11 +213,14 @@ final class DockMonitor: ObservableObject {
 
     private func adjustTimerInterval() {
         permissionCheckTimer?.invalidate()
-        let interval: TimeInterval = lastPermissionState ? 60.0 : 1.5
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        permissionCheckTimer = nil
+        // Zero periodic background polling once Accessibility is trusted; DistributedNotificationCenter handles changes.
+        guard !lastPermissionState else { return }
+
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             self?.checkPermissionState()
         }
-        timer.tolerance = lastPermissionState ? 15.0 : 0.5
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         permissionCheckTimer = timer
     }
@@ -144,6 +231,7 @@ final class DockMonitor: ObservableObject {
             state.eventTap = nil
             state.runLoopSource = nil
             state.tapRunLoop = nil
+            state.isStartingTap = false
             state.suppressedLeftUpUntilNs = 0
             state.suppressedOtherUpUntilNs = 0
             return out
@@ -169,16 +257,20 @@ final class DockMonitor: ObservableObject {
     private func tryStartEventTap() {
         guard AXIsProcessTrusted() else { return }
 
-        let alreadyRunning = tapLock.withLock { state -> Bool in
+        let shouldStart = tapLock.withLock { state -> Bool in
             if let tap = state.eventTap {
-                if !CGEvent.tapIsEnabled(tap: tap) {
+                if !state.isPaused && !CGEvent.tapIsEnabled(tap: tap) {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
-                return true
+                return false
             }
-            return false
+            if state.isStartingTap {
+                return false
+            }
+            state.isStartingTap = true
+            return true
         }
-        if alreadyRunning { return }
+        guard shouldStart else { return }
 
         startEventTapThread()
     }
@@ -202,6 +294,7 @@ final class DockMonitor: ObservableObject {
                 callback: globalEventCallback,
                 userInfo: selfPointer
             ) else {
+                self.tapLock.withLock { $0.isStartingTap = false }
                 LogService.shared.log(level: .error, category: "DockMonitor", message: "Failed to create CGEventTap")
                 return
             }
@@ -213,11 +306,13 @@ final class DockMonitor: ObservableObject {
                 state.eventTap = tap
                 state.runLoopSource = source
                 state.tapRunLoop = rl
+                state.isStartingTap = false
             }
 
             if let source {
                 CFRunLoopAddSource(rl, source, .commonModes)
-                CGEvent.tapEnable(tap: tap, enable: true)
+                let paused = self.tapLock.withLock { $0.isPaused }
+                CGEvent.tapEnable(tap: tap, enable: !paused)
                 DispatchQueue.main.async { [weak self] in
                     self?.isFullyFunctional = AXIsProcessTrusted()
                 }
@@ -260,6 +355,10 @@ final class DockMonitor: ObservableObject {
             }
         }
 
+        if PauseManager.shared.isPausedNow {
+            return false
+        }
+
         if type == .otherMouseDown {
             let buttonNumber = event.getIntegerValueField(.mouseEventButtonNumber)
             guard buttonNumber == 2 else { return false }
@@ -280,23 +379,27 @@ final class DockMonitor: ObservableObject {
     }
 
     private func handleLeftMouseDown(location: CGPoint) -> Bool {
+        let (genieEnabled, quitOnClose) = tapLock.withLock {
+            ($0.genieMinimizeEnabled, $0.quitOnCloseButton)
+        }
+
         // 1. Dock icon click -> Genie minimize/restore if enabled and frontmost
-        if let dockItem = DockGeometryService.shared.itemAt(location) {
-            let genieEnabled = UserDefaults.standard.object(forKey: "genieMinimizeEnabled") == nil ||
-                               UserDefaults.standard.bool(forKey: "genieMinimizeEnabled")
-            if genieEnabled,
-               let frontApp = NSWorkspace.shared.frontmostApplication,
+        if genieEnabled, let dockItem = DockGeometryService.shared.itemAt(location) {
+            if let frontApp = NSWorkspace.shared.frontmostApplication,
                doesDockItem(dockItem, match: frontApp) {
                 LogService.shared.log(category: "DockMonitor", message: "Dock click on frontmost app: \(dockItem.title)")
                 return WindowMinimizer.shared.toggleMinimization(app: frontApp)
+            }
+            if dockItem.isRunning, let targetApp = findRunningApp(for: dockItem) {
+                if WindowMinimizer.shared.restoreAllIfAllMinimizedMultiWindow(app: targetApp) {
+                    return true
+                }
             }
             // If click landed on a non-frontmost Dock tile, let Dock handle activation normally
             return false
         }
 
         // 2. Red close button click (⌘Q on last window) with fast WindowServer titlebar corner pre-filter
-        let quitOnClose = UserDefaults.standard.object(forKey: "quitOnCloseButton") == nil ||
-                          UserDefaults.standard.bool(forKey: "quitOnCloseButton")
         guard quitOnClose, isLocationInsideEligibleTitlebarCorner(location) else {
             return false
         }
@@ -354,15 +457,18 @@ final class DockMonitor: ObservableObject {
                 continue
             }
 
-            // Traffic lights live inside the top 48pt, within left 120pt (or right 120pt for RTL)
+            let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
+            guard alpha > 0.05, rect.contains(location) else { continue }
+
+            // Transparent click-through overlays (e.g. screenshot/launcher HUDs) may sit at layer 0
+            // with full alpha=1.0; only short-circuit on a corner hit, otherwise keep scanning beneath.
             let topBandMaxY = rect.minY + 48
-            guard location.y >= rect.minY && location.y <= topBandMaxY else {
-                continue
-            }
-            let inLeftCorner = location.x >= rect.minX && location.x <= rect.minX + 120
-            let inRightCorner = location.x >= rect.maxX - 120 && location.x <= rect.maxX
-            if inLeftCorner || inRightCorner {
-                return true
+            if location.y <= topBandMaxY {
+                let inLeftCorner = location.x <= rect.minX + 120
+                let inRightCorner = location.x >= rect.maxX - 120
+                if inLeftCorner || inRightCorner {
+                    return true
+                }
             }
         }
         return false
@@ -394,7 +500,7 @@ final class DockMonitor: ObservableObject {
         }
 
         // Validate that the close button belongs to a top-level window's own kAXCloseButtonAttribute
-        guard WindowClassifier.resolveTopLevelWindow(forCloseButton: element, pid: pid) != nil else {
+        guard let targetWindow = WindowClassifier.resolveTopLevelWindow(forCloseButton: element, pid: pid) else {
             return false
         }
 
@@ -405,9 +511,12 @@ final class DockMonitor: ObservableObject {
 
         let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")
 
-        // Pre-close termination ONLY for explicit browser allowlist on their final top-level window
-        // so open tabs/sessions are preserved cleanly.
-        if AppPolicy.isSessionPreservingBrowser(bundleIdentifier: app.bundleIdentifier), classified.count == 1 {
+        // Pre-close termination ONLY for explicit browser allowlist on their sole top-level window
+        // when no auxiliary windows (PiP, DevTools, downloads) or modal sheets are present.
+        if AppPolicy.isSessionPreservingBrowser(bundleIdentifier: app.bundleIdentifier),
+           classified.count == 1,
+           CFEqual(classified[0].element, targetWindow),
+           !WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: targetWindow) {
             LogService.shared.log(category: "CloseButton", message: "Closing last window of browser \(appName) (PID: \(pid)) via ⌘Q to preserve session")
             HapticFeedbackService.shared.playTap()
             DispatchQueue.main.async {
@@ -426,7 +535,7 @@ final class DockMonitor: ObservableObject {
     // MARK: - Middle-Click Handling
 
     private func handleMiddleClick(event: CGEvent) -> Bool {
-        let actionRaw = UserDefaults.standard.string(forKey: "middleClickAction") ?? "newWindow"
+        let actionRaw = tapLock.withLock { $0.middleClickAction }
         guard actionRaw != "disabled" else { return false }
 
         let location = event.location
@@ -489,6 +598,8 @@ final class DockMonitor: ObservableObject {
             app.activate()
         }
 
+        let keyCode = tapLock.withLock { $0.newWindowKeyCode }
+
         // Wait up to 400ms for activation before posting layout-aware ⌘N directly to target PID
         DispatchQueue.global(qos: .userInteractive).async {
             let deadline = Date().addingTimeInterval(0.4)
@@ -499,7 +610,6 @@ final class DockMonitor: ObservableObject {
                 Thread.sleep(forTimeInterval: 0.02)
             }
 
-            let keyCode = Self.virtualKeyCode(for: "n") ?? 0x2D
             guard let src = CGEventSource(stateID: .hidSystemState),
                   let keyDown = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true),
                   let keyUp = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) else {
@@ -544,9 +654,11 @@ final class DockMonitor: ObservableObject {
         return false
     }
 
-    /// Resolves virtual keycode matching ASCII character `'n'` under current keyboard layout.
-    private static func virtualKeyCode(for targetChar: Character) -> CGKeyCode? {
-        guard let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+    /// Resolves virtual keycode matching ASCII character `'n'` using the active ASCII-capable layout on the main thread.
+    private static func virtualKeyCodeForASCIIChar(_ targetChar: Character) -> CGKeyCode? {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let inputSource = (TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()
+                ?? TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()),
               let rawPtr = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
             return nil
         }
