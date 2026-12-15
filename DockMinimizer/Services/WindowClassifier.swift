@@ -342,6 +342,68 @@ enum WindowClassifier {
         return window
     }
 
+    /// Checks whether a browser or app has additional non-primary windows (extra windows, DevTools, PiP, downloads)
+    /// or open sheets/modals besides `primaryWindow`, preventing premature instant termination.
+    static func hasAuxiliaryOrModalWindows(for pid: pid_t, excluding primaryWindow: AXUIElement) -> Bool {
+        if hasOpenModalOrSheet(for: pid) {
+            return true
+        }
+
+        let axApp = AXUIElementCreateApplication(pid)
+        AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
+
+        guard let windows = AXHelper.copyValue(axApp, kAXWindowsAttribute as String) as? [AXUIElement] else {
+            return false
+        }
+
+        let helperIgnoredSubroles: Set<String> = [
+            "AXDesktop",
+            kAXSystemDialogSubrole as String,
+            "AXPopover",
+            "AXUnknown"
+        ]
+
+        for win in windows {
+            if CFEqual(win, primaryWindow) {
+                continue
+            }
+
+            AXHelper.setTimeout(win, AXHelper.defaultTimeout)
+            let role = AXHelper.copyString(win, kAXRoleAttribute as String) ?? ""
+            let subrole = AXHelper.copyString(win, kAXSubroleAttribute as String) ?? ""
+            let isModal = AXHelper.copyBool(win, kAXModalAttribute as String) ?? false
+            if role == (kAXSheetRole as String) || subrole == "AXSheet" || isModal {
+                return true
+            }
+
+            if helperIgnoredSubroles.contains(subrole) {
+                continue
+            }
+
+            let isMinimized = AXHelper.copyBool(win, kAXMinimizedAttribute as String) ?? false
+            if isMinimized {
+                return true
+            }
+
+            let frame = AXHelper.copyFrame(win) ?? .zero
+            guard frame.width >= 80 && frame.height >= 60 else {
+                continue
+            }
+
+            let hasClose = AXHelper.copyValue(win, kAXCloseButtonAttribute as String) != nil
+            let hasMin = AXHelper.copyValue(win, kAXMinimizeButtonAttribute as String) != nil
+            if subrole == (kAXStandardWindowSubrole as String) ||
+               subrole == (kAXDialogSubrole as String) ||
+               subrole == (kAXFloatingWindowSubrole as String) ||
+               hasClose ||
+               hasMin {
+                return true
+            }
+        }
+
+        return false
+    }
+
     /// Returns Quartz-coordinate rectangles of all on-screen layer-0 windows for the given PID.
     private static func activeOnScreenWindowFrames(for pid: pid_t) -> [CGRect] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {

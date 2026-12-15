@@ -68,7 +68,8 @@ final class AutoQuitter: NSObject {
 
     /// Arms target PID after a user close-button click so it terminates once its last window is gone.
     func armForClose(pid: pid_t) {
-        guard AXIsProcessTrusted(),
+        guard !PauseManager.shared.isPausedNow,
+              AXIsProcessTrusted(),
               let app = NSRunningApplication(processIdentifier: pid),
               !app.isTerminated,
               app.activationPolicy == .regular,
@@ -120,6 +121,28 @@ final class AutoQuitter: NSObject {
         // Hard safety TTL even if a Save sheet remained open indefinitely
         DispatchQueue.main.asyncAfter(deadline: .now() + 30.0) { [weak self] in
             self?.disarmClose(pid: pid, expectedGeneration: generation)
+        }
+    }
+
+    /// Disarms all currently armed applications without tearing down workspace lifecycle observers.
+    func disarmAll() {
+        let states = stateLock.withLock { dict -> [ArmedAppState] in
+            let all = Array(dict.values)
+            dict.removeAll()
+            return all
+        }
+        guard !states.isEmpty else { return }
+        let removeBlock = {
+            for state in states {
+                if let observer = state.observer {
+                    CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+                }
+            }
+        }
+        if Thread.isMainThread {
+            removeBlock()
+        } else {
+            DispatchQueue.main.async(execute: removeBlock)
         }
     }
 
@@ -196,6 +219,10 @@ final class AutoQuitter: NSObject {
     }
 
     private func checkSingleApp(pid: pid_t, expectedGeneration: UInt64) {
+        guard !PauseManager.shared.isPausedNow else {
+            disarmClose(pid: pid, expectedGeneration: expectedGeneration)
+            return
+        }
         guard AXIsProcessTrusted() else { return }
 
         let enabled = UserDefaults.standard.object(forKey: "quitOnCloseButton") == nil ||

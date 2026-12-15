@@ -687,7 +687,8 @@ func savePNG<V: View>(_ view: V, scale: CGFloat, to path: String) {
 
 _ = NSApplication.shared
 MainActor.assumeIsolated {
-    let outDir = "/Users/minosssh1./.gemini/antigravity/scratch/DockMinimizer/assets/screenshots"
+    let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+    let outDir = "\(repoRoot)/assets/screenshots"
     try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 
     let ruExcl = IconLoader.sampleExclusions(lang: .ru)

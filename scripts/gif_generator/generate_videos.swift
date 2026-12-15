@@ -1291,7 +1291,8 @@ func generateUIFlowMP4(outputPath: String, lang: Language) throws {
 
 _ = NSApplication.shared
 MainActor.assumeIsolated {
-    let outDir = "/Users/minosssh1./.gemini/antigravity/scratch/DockMinimizer/assets/videos"
+    let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+    let outDir = "\(repoRoot)/assets/videos"
     try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 
     do {

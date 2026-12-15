@@ -36,7 +36,23 @@ final class WindowMinimizer {
 
         let visibleWindows = classified.filter { !$0.isMinimized }
         if visibleWindows.isEmpty {
-            // All user windows are minimized: pass click to Dock for native reverse Genie restore.
+            if classified.count > 1 {
+                var restoredCount = 0
+                for winInfo in classified {
+                    if AXUIElementSetAttributeValue(winInfo.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                        restoredCount += 1
+                    }
+                }
+                if restoredCount > 0 {
+                    DispatchQueue.main.async {
+                        app.activate()
+                    }
+                    LogService.shared.log(category: "WindowMinimizer", message: "Restored \(restoredCount) minimized windows for \(appName)")
+                    HapticFeedbackService.shared.playTap()
+                    return true
+                }
+            }
+            // Single minimized window (or AX restore failed): pass click to Dock for native reverse Genie restore.
             LogService.shared.log(category: "WindowMinimizer", message: "All windows already minimized for \(appName), passing click to Dock")
             return false
         }
@@ -82,6 +98,33 @@ final class WindowMinimizer {
         }
 
         LogService.shared.log(category: "WindowMinimizer", message: "Minimized with Genie: \(appName)")
+        HapticFeedbackService.shared.playTap()
+        return true
+    }
+
+    /// Restores all windows when a multi-window app is clicked while every user window is minimized.
+    func restoreAllIfAllMinimizedMultiWindow(app: NSRunningApplication) -> Bool {
+        guard AXIsProcessTrusted(), !app.isHidden else { return false }
+
+        let classified = WindowClassifier.classifyWindows(for: app.processIdentifier)
+        guard classified.count > 1, classified.allSatisfy({ $0.isMinimized }) else {
+            return false
+        }
+
+        var restoredCount = 0
+        for winInfo in classified {
+            if AXUIElementSetAttributeValue(winInfo.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                restoredCount += 1
+            }
+        }
+
+        guard restoredCount > 0 else { return false }
+
+        let appName = app.localizedName ?? "Unknown"
+        DispatchQueue.main.async {
+            app.activate()
+        }
+        LogService.shared.log(category: "WindowMinimizer", message: "Restored \(restoredCount) minimized windows for \(appName)")
         HapticFeedbackService.shared.playTap()
         return true
     }

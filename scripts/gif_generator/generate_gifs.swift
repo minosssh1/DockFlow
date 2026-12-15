@@ -1506,7 +1506,8 @@ func generateUIFlow4K(outputPath: String, lang: Language) {
 
 _ = NSApplication.shared
 MainActor.assumeIsolated {
-    let assetsDir = "/Users/minosssh1./.gemini/antigravity/scratch/DockMinimizer/assets"
+    let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+    let assetsDir = "\(repoRoot)/assets"
 
     let uiOnly = CommandLine.arguments.contains("--ui-only")
     let ukOnly = CommandLine.arguments.contains("--uk-only")

@@ -143,6 +143,24 @@ enum L10n {
         )
     }
 
+    static var autoClipboardTitle: String {
+        lm.text(
+            ru: "Автобуфер скриншотов и видео",
+            en: "Auto-Copy Screenshots & Videos",
+            zh: "自动复制截屏与录屏",
+            uk: "Автобуфер скріншотів і відео"
+        )
+    }
+
+    static var autoClipboardSubtitle: String {
+        lm.text(
+            ru: "Копирует новые скриншоты и записи экрана в буфер обмена (⌘V)",
+            en: "Copies new screenshots and screen recordings to clipboard (⌘V)",
+            zh: "自动将新截屏和录屏复制到剪贴板 (⌘V)",
+            uk: "Копіює нові скріншоти та записи екрана в буфер обміну (⌘V)"
+        )
+    }
+
     static var middleClickTitle: String {
         lm.text(
             ru: "Клик колёсиком по Доку",
@@ -1048,6 +1066,126 @@ enum L10n {
             en: "Version \(version) is up to date",
             zh: "v\(version) 已是最新版",
             uk: "Версія v\(version) актуальна"
+        )
+    }
+
+    // Pause / Snooze
+    static var pauseShort: String {
+        lm.text(ru: "Пауза", en: "Pause", zh: "暂停", uk: "Пауза")
+    }
+
+    static var resumeShort: String {
+        lm.text(ru: "Продолжить", en: "Resume", zh: "恢复", uk: "Продовжити")
+    }
+
+    static var pauseMenuTitle: String {
+        lm.text(ru: "Пауза", en: "Pause DockFlow", zh: "暂停 DockFlow", uk: "Пауза")
+    }
+
+    static var resumeMenuTitle: String {
+        lm.text(ru: "Продолжить работу", en: "Resume DockFlow", zh: "恢复运行", uk: "Продовжити роботу")
+    }
+
+    static var pause15Min: String {
+        lm.text(ru: "На 15 минут", en: "For 15 minutes", zh: "暂停 15 分钟", uk: "На 15 хвилин")
+    }
+
+    static var pause30Min: String {
+        lm.text(ru: "На 30 минут", en: "For 30 minutes", zh: "暂停 30 分钟", uk: "На 30 хвилин")
+    }
+
+    static var pause1Hour: String {
+        lm.text(ru: "На 1 час", en: "For 1 hour", zh: "暂停 1 小时", uk: "На 1 годину")
+    }
+
+    static var pause2Hours: String {
+        lm.text(ru: "На 2 часа", en: "For 2 hours", zh: "暂停 2 小时", uk: "На 2 години")
+    }
+
+    static var pauseIndefinite: String {
+        lm.text(ru: "До включения", en: "Until resumed", zh: "直到手动恢复", uk: "До увімкнення")
+    }
+
+    static var pausedBannerTitle: String {
+        lm.text(ru: "DockFlow на паузе", en: "DockFlow is paused", zh: "DockFlow 已暂停", uk: "DockFlow на паузі")
+    }
+
+    static func pausedUntilSubtitle(clock: String, minutes: Int) -> String {
+        lm.text(
+            ru: "До \(clock) · осталось \(minutes) мин",
+            en: "Until \(clock) · \(minutes) min left",
+            zh: "至 \(clock) · 剩余 \(minutes) 分钟",
+            uk: "До \(clock) · залишилось \(minutes) хв"
+        )
+    }
+
+    static var pausedIndefiniteSubtitle: String {
+        lm.text(
+            ru: "Отключено до ручного включения",
+            en: "Paused until manually resumed",
+            zh: "已暂停，直到手动恢复",
+            uk: "Вимкнено до ручного увімкнення"
+        )
+    }
+
+    static func pausedTooltip(clock: String?) -> String {
+        if let clock {
+            return lm.text(
+                ru: "DockFlow (на паузе до \(clock))",
+                en: "DockFlow (paused until \(clock))",
+                zh: "DockFlow（暂停至 \(clock)）",
+                uk: "DockFlow (на паузі до \(clock))"
+            )
+        }
+        return lm.text(
+            ru: "DockFlow (на паузе)",
+            en: "DockFlow (paused)",
+            zh: "DockFlow（已暂停）",
+            uk: "DockFlow (на паузі)"
+        )
+    }
+
+    static func pausedMenuStatus(clock: String?) -> String {
+        if let clock {
+            return lm.text(
+                ru: "На паузе до \(clock)",
+                en: "Paused until \(clock)",
+                zh: "暂停至 \(clock)",
+                uk: "На паузі до \(clock)"
+            )
+        }
+        return lm.text(
+            ru: "На паузе (до включения)",
+            en: "Paused (until resumed)",
+            zh: "已暂停（手动恢复）",
+            uk: "На паузі (до увімкнення)"
+        )
+    }
+
+    static var pauseCardTitle: String {
+        lm.text(
+            ru: "Пауза работы",
+            en: "Pause DockFlow",
+            zh: "暂停运行",
+            uk: "Пауза роботи"
+        )
+    }
+
+    static var pauseCardSubtitle: String {
+        lm.text(
+            ru: "Временно отключить функции с автовозвратом",
+            en: "Temporarily pause all features with auto-resume",
+            zh: "临时暂停所有功能并在到期后自动恢复",
+            uk: "Тимчасово вимкнути функції з автоповерненням"
+        )
+    }
+
+    static var updateLocationNotWritableError: String {
+        lm.text(
+            ru: "Нет прав на запись в папку установки приложения. Переместите DockFlow в /Applications или обновите вручную.",
+            en: "Application folder is not writable. Move DockFlow to /Applications or download the update manually.",
+            zh: "应用所在目录不可写，请将 DockFlow 移至 /Applications 或手动下载更新。",
+            uk: "Немає прав на запис у папку встановлення програми. Перемістіть DockFlow у /Applications або оновіть вручну."
         )
     }
 }

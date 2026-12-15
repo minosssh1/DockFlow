@@ -45,8 +45,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     var dockMonitor: DockMonitor?
     private var permissionAlertShown = false
     private var floatingPanel: FloatingMenuPanel?
+    private var visualEffectView: NSVisualEffectView?
     private var panelHostingView: NSHostingView<SettingsView>?
-    private let panelFixedCanvasHeight: CGFloat = 540
+    private let panelFixedCanvasHeight: CGFloat = 620
     private var cachedTabHeights: [PopoverTab: CGFloat] = [:]
     private let panelUIState = PopoverUIState(initialTab: .rules, isPanelPresented: false)
     private var isPanelOpen = false
@@ -56,6 +57,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     private var isModalSuspended = false
     private var updateWindow: NSWindow?
     private var updateDownloader: UpdateDownloader?
+    private var updateVerifyTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var updateService = UpdateService.shared
 
@@ -71,6 +73,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         HapticFeedbackService.shared.reloadPreference()
         AppExclusionManager.shared.reloadPreference()
         UpdateService.shared.reloadPreference()
+        PauseManager.shared.reloadPreference()
 
         #if DEBUG
         if CommandLine.arguments.contains("--render-screenshots") {
@@ -99,6 +102,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
 
         dockMonitor = DockMonitor.shared
         AutoQuitter.shared.start()
+        ScreenCaptureClipboardService.shared.start()
 
         let hasKey = UserDefaults.standard.object(forKey: "showPanelOnLaunch") != nil
         let showPanelOnLaunch = hasKey ? UserDefaults.standard.bool(forKey: "showPanelOnLaunch") : false
@@ -120,6 +124,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         }
 
         updateService.$updateAvailable
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateStatusItemAppearance()
+                }
+            }
+            .store(in: &cancellables)
+
+        PauseManager.shared.$isPaused
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateStatusItemAppearance()
+                }
+            }
+            .store(in: &cancellables)
+
+        PauseManager.shared.$resumeDate
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
                     self?.updateStatusItemAppearance()
@@ -281,18 +301,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: panel.frame.size))
         effect.material = .popover
         effect.blendingMode = .behindWindow
-        effect.state = .active
+        effect.state = .inactive
         effect.autoresizingMask = [.width, .height]
         hosting.frame = NSRect(x: 0, y: effect.bounds.height - panelFixedCanvasHeight, width: 446, height: panelFixedCanvasHeight)
         effect.addSubview(hosting)
         panel.contentView = effect
 
+        self.visualEffectView = effect
         self.floatingPanel = panel
     }
 
     private func updateStatusItemAppearance() {
         guard let button = statusItem?.button else { return }
-        let symbolName = updateService.updateAvailable ? "dock.arrow.down.rectangle" : "dock.rectangle"
+        let paused = PauseManager.shared.isPaused
+        let symbolName = paused
+            ? "pause.circle"
+            : (updateService.updateAvailable ? "dock.arrow.down.rectangle" : "dock.rectangle")
         if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "DockFlow") {
             let configured = image.withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)) ?? image
             configured.isTemplate = true
@@ -301,9 +325,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         } else {
             button.title = "DF"
         }
-        button.toolTip = updateService.updateAvailable
-            ? "DockFlow (\(L10n.updateAvailable))"
-            : "DockFlow"
+        button.alphaValue = paused ? 0.72 : 1.0
+        if paused {
+            button.toolTip = L10n.pausedTooltip(clock: PauseManager.shared.formattedResumeClock())
+        } else {
+            button.toolTip = updateService.updateAvailable
+                ? "DockFlow (\(L10n.updateAvailable))"
+                : "DockFlow"
+        }
     }
 
     @objc private func handleStatusBarClick() {
@@ -327,6 +356,36 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         let settingsItem = NSMenuItem(title: L10n.settings, action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
+
+        menu.addItem(NSMenuItem.separator())
+
+        if PauseManager.shared.isPaused {
+            let statusItemMenu = NSMenuItem(
+                title: L10n.pausedMenuStatus(clock: PauseManager.shared.formattedResumeClock()),
+                action: nil,
+                keyEquivalent: ""
+            )
+            statusItemMenu.isEnabled = false
+            menu.addItem(statusItemMenu)
+
+            let resumeItem = NSMenuItem(title: L10n.resumeMenuTitle, action: #selector(resumeFromPause), keyEquivalent: "")
+            resumeItem.target = self
+            menu.addItem(resumeItem)
+        } else {
+            let pauseParent = NSMenuItem(title: L10n.pauseMenuTitle, action: nil, keyEquivalent: "")
+            let pauseSubmenu = NSMenu()
+            for duration in PauseDuration.allCases {
+                if duration == .indefinite {
+                    pauseSubmenu.addItem(NSMenuItem.separator())
+                }
+                let item = NSMenuItem(title: duration.displayName, action: #selector(pauseFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = duration.rawValue
+                pauseSubmenu.addItem(item)
+            }
+            pauseParent.submenu = pauseSubmenu
+            menu.addItem(pauseParent)
+        }
 
         menu.addItem(NSMenuItem.separator())
 
@@ -413,9 +472,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     private func switchPanelTab(_ tab: PopoverTab) {
         guard panelUIState.selectedTab != tab else { return }
         let nextHeight = measureNaturalHeight(for: tab)
-        let duration: TimeInterval = 0.34
+        let duration: TimeInterval = 0.24
 
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)) {
+        withAnimation(.timingCurve(0.20, 1.0, 0.32, 1.0, duration: duration)) {
             panelUIState.selectedTab = tab
             panelUIState.targetTotalHeight = nextHeight
         }
@@ -426,16 +485,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         cachedTabHeights.removeAll()
         let nextHeight = measureNaturalHeight(for: panelUIState.selectedTab)
         if animated {
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.32)) {
+            withAnimation(.timingCurve(0.20, 1.0, 0.32, 1.0, duration: 0.22)) {
                 panelUIState.targetTotalHeight = nextHeight
             }
         } else {
             panelUIState.targetTotalHeight = nextHeight
         }
-        resizeFloatingPanel(to: nextHeight, animated: animated, duration: 0.32)
+        resizeFloatingPanel(to: nextHeight, animated: animated, duration: 0.22)
     }
 
-    private func resizeFloatingPanel(to height: CGFloat, animated: Bool, duration: TimeInterval = 0.34) {
+    private func resizeFloatingPanel(to height: CGFloat, animated: Bool, duration: TimeInterval = 0.24) {
         guard let panel = floatingPanel, isPanelOpen else { return }
         let targetFrame = targetPanelFrame(for: height)
         guard abs(panel.frame.height - targetFrame.height) > 0.5 else { return }
@@ -445,7 +504,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                 guard let self, let panel = self.floatingPanel else { return }
                 await NSAnimationContext.runAnimationGroup { context in
                     context.duration = duration
-                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.20, 1.0, 0.32, 1.0)
                     panel.animator().setFrame(targetFrame, display: false)
                 }
                 panel.invalidateShadow()
@@ -463,10 +522,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         isPanelOpen = true
 
         LaunchAtLoginManager.shared.refreshStatus()
+        ScreenCaptureClipboardService.shared.refreshWatchedDirectoryIfNeeded()
         let targetHeight = measureNaturalHeight(for: panelUIState.selectedTab)
         panelUIState.targetTotalHeight = targetHeight
         let finalFrame = targetPanelFrame(for: targetHeight, verticalOffset: 0)
-        let startFrame = targetPanelFrame(for: targetHeight, verticalOffset: 7)
+        let startFrame = targetPanelFrame(for: targetHeight, verticalOffset: 6)
+
+        visualEffectView?.state = .active
 
         if !panel.isVisible {
             panelUIState.isPanelPresented = false
@@ -481,11 +543,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self, self.isPanelOpen, let panel = self.floatingPanel else { return }
-            withAnimation(.timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.26)) {
+            withAnimation(.timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.19)) {
                 self.panelUIState.isPanelPresented = true
             }
             await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.26
+                context.duration = 0.19
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
                 panel.animator().alphaValue = 1.0
                 panel.animator().setFrame(finalFrame, display: true)
@@ -501,24 +563,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         removeEventMonitors()
 
         if let panel = floatingPanel {
-            let exitFrame = targetPanelFrame(for: panel.frame.height, verticalOffset: 6)
+            let exitFrame = targetPanelFrame(for: panel.frame.height, verticalOffset: 5)
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.19
+                context.duration = 0.14
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
                 panel.animator().alphaValue = 0.0
                 panel.animator().setFrame(exitFrame, display: true)
             }
         }
 
-        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.19)) {
+        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.14)) {
             panelUIState.isPanelPresented = false
         }
 
         panelCloseTask?.cancel()
         panelCloseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 150_000_000)
             guard let self, !Task.isCancelled, !self.isPanelOpen else { return }
             self.floatingPanel?.orderOut(nil)
+            self.visualEffectView?.state = .inactive
         }
     }
 
@@ -557,10 +620,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
 
     private func pickExcludedAppSafely() {
         isModalSuspended = true
+        let wasVisible = floatingPanel?.isVisible == true
+        if wasVisible {
+            floatingPanel?.orderOut(nil)
+        }
         AppExclusionManager.shared.addAppViaFilePicker()
         isModalSuspended = false
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        floatingPanel?.makeKeyAndOrderFront(nil)
+        if isPanelOpen {
+            refreshCurrentTabHeight(animated: false)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            floatingPanel?.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func checkUpdatesInline() {
@@ -570,6 +640,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                 self.updateStatusItemAppearance()
             }
         }
+    }
+
+    @objc private func pauseFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let duration = PauseDuration(rawValue: raw) else {
+            return
+        }
+        PauseManager.shared.pause(for: duration)
+    }
+
+    @objc private func resumeFromPause() {
+        PauseManager.shared.resume(manual: true)
     }
 
     @objc private func toggleQuitOnClose() {
@@ -651,6 +733,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         self.updateDownloader = downloader
 
         viewModel.onCancel = { [weak self, weak window] in
+            self?.updateVerifyTask?.cancel()
+            self?.updateVerifyTask = nil
             downloader.cancel()
             window?.close()
             self?.updateWindow = nil
@@ -658,6 +742,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         }
 
         viewModel.onManualDownload = { [weak self, weak window] in
+            self?.updateVerifyTask?.cancel()
+            self?.updateVerifyTask = nil
             downloader.cancel()
             window?.close()
             self?.updateWindow = nil
@@ -696,36 +782,44 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                 viewModel.progress = 1.0
                 viewModel.isIndeterminate = true
 
-                Task { [weak self] in
+                self.updateVerifyTask?.cancel()
+                self.updateVerifyTask = Task { [weak self] in
                     guard let self else { return }
+                    let stageDir = stagedDMG.deletingLastPathComponent()
                     do {
                         try await self.updateService.verifyDMGChecksum(
                             dmgURL: stagedDMG,
                             sha256URL: self.updateService.sha256URL
                         )
+                        try Task.checkCancellation()
+
                         await MainActor.run {
+                            guard !Task.isCancelled, self.updateWindow != nil else { return }
                             viewModel.stageTitle = L10n.updateStageRestarting
                             viewModel.stageDetail = L10n.updateStageRestartingDetail
-                            Task { @MainActor [weak self] in
-                                try? await Task.sleep(nanoseconds: 400_000_000)
-                                guard let self else { return }
-                                downloader.releaseStagingDirectoryForInstall()
-                                do {
-                                    try self.updateService.applyUpdateAndRestart(dmgPath: stagedDMG.path)
-                                    self.updateWindow?.close()
-                                    self.updateWindow = nil
-                                    self.updateDownloader = nil
-                                } catch {
-                                    try? FileManager.default.removeItem(at: stagedDMG.deletingLastPathComponent())
-                                    viewModel.isFailed = true
-                                    viewModel.stageTitle = L10n.updateStageFailed
-                                    viewModel.stageDetail = error.localizedDescription
-                                }
-                            }
                         }
+
+                        try await Task.sleep(nanoseconds: 400_000_000)
+                        try Task.checkCancellation()
+
+                        try await MainActor.run {
+                            guard !Task.isCancelled, self.updateWindow != nil else {
+                                try? FileManager.default.removeItem(at: stageDir)
+                                return
+                            }
+                            downloader.releaseStagingDirectoryForInstall()
+                            try self.updateService.applyUpdateAndRestart(dmgPath: stagedDMG.path)
+                            self.updateWindow?.close()
+                            self.updateWindow = nil
+                            self.updateDownloader = nil
+                            self.updateVerifyTask = nil
+                        }
+                    } catch is CancellationError {
+                        try? FileManager.default.removeItem(at: stageDir)
                     } catch {
-                        try? FileManager.default.removeItem(at: stagedDMG.deletingLastPathComponent())
+                        try? FileManager.default.removeItem(at: stageDir)
                         await MainActor.run {
+                            guard !Task.isCancelled else { return }
                             viewModel.isFailed = true
                             viewModel.stageTitle = L10n.updateStageFailed
                             viewModel.stageDetail = error.localizedDescription
@@ -740,7 +834,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             }
         }
 
-        viewModel.onRetry = {
+        viewModel.onRetry = { [weak self] in
+            self?.updateVerifyTask?.cancel()
+            self?.updateVerifyTask = nil
             viewModel.isFailed = false
             viewModel.stageTitle = L10n.updateStageReconnecting
             viewModel.stageDetail = L10n.updateStageRetryingDetail
@@ -795,6 +891,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     func windowWillClose(_ notification: Notification) {
         guard let closedWindow = notification.object as? NSWindow else { return }
         if closedWindow === updateWindow {
+            updateVerifyTask?.cancel()
+            updateVerifyTask = nil
             updateDownloader?.cancel()
             updateDownloader = nil
             updateWindow = nil
