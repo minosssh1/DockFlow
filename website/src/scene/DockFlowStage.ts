@@ -50,24 +50,30 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function createSolidGenieTexture(): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 640;
+function createSolidGenieTexture(maxAnisotropy = 16): THREE.CanvasTexture {
+  // Crisp 2x Retina resolution (2048x1280) with glTF-compatible flipY=false so titlebar stays at TOP
+  const w = 2048;
+  const h = 1280;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
+
+  const lw = 1024;
+  const lh = 640;
 
   ctx.fillStyle = '#f3f3f1';
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, 0, lw, lh);
 
   ctx.strokeStyle = '#d4d4d8';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, w - 6, h - 6);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, lw - 4, lh - 4);
 
+  // macOS top titlebar
   ctx.fillStyle = '#141417';
   ctx.beginPath();
-  ctx.roundRect(18, 16, w - 36, 70, 18);
+  ctx.roundRect(18, 16, lw - 36, 70, 18);
   ctx.fill();
 
   const dots: [number, string][] = [
@@ -84,12 +90,13 @@ function createSolidGenieTexture(): THREE.CanvasTexture {
 
   ctx.fillStyle = '#2a2a30';
   ctx.beginPath();
-  ctx.roundRect(w * 0.37, 39, w * 0.26, 24, 12);
+  ctx.roundRect(lw * 0.37, 39, lw * 0.26, 24, 12);
   ctx.fill();
 
+  // Sidebar
   ctx.fillStyle = '#e7e7ea';
   ctx.beginPath();
-  ctx.roundRect(22, 104, 236, h - 126, 18);
+  ctx.roundRect(22, 104, 236, lh - 126, 18);
   ctx.fill();
 
   for (let i = 0; i < 4; i++) {
@@ -99,9 +106,10 @@ function createSolidGenieTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
+  // Main content canvas
   ctx.fillStyle = '#ececef';
   ctx.beginPath();
-  ctx.roundRect(276, 104, w - 298, h - 126, 18);
+  ctx.roundRect(276, 104, lw - 298, lh - 126, 18);
   ctx.fill();
 
   ctx.fillStyle = '#111113';
@@ -110,10 +118,10 @@ function createSolidGenieTexture(): THREE.CanvasTexture {
   ctx.fill();
 
   const widths = [520, 440, 360];
-  widths.forEach((lw, idx) => {
+  widths.forEach((barW, idx) => {
     ctx.fillStyle = idx === 0 ? '#b8b8be' : '#ccced3';
     ctx.beginPath();
-    ctx.roundRect(312, 198 + idx * 44, lw, 14, 7);
+    ctx.roundRect(312, 198 + idx * 44, barW, 14, 7);
     ctx.fill();
   });
 
@@ -133,8 +141,12 @@ function createSolidGenieTexture(): THREE.CanvasTexture {
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(16, maxAnisotropy);
   tex.needsUpdate = true;
   return tex;
 }
@@ -324,11 +336,16 @@ export class DockFlowStage {
   private pointerDownOnStage = false;
   private pointerMovedDuringDrag = false;
   private slotElements: Partial<Record<0 | 1 | 2 | 5, HTMLElement | null>> = {};
+  private slotLayoutCache: Partial<
+    Record<0 | 1 | 2 | 5, { docTop: number; left: number; width: number; height: number }>
+  > = {};
+  private slotCacheValid = false;
   private lastStackedSlotSec: number = -1;
   private lastAppliedOffsetX = 99999;
   private lastAppliedOffsetY = 99999;
   private lastAppliedViewW = 0;
   private lastAppliedViewH = 0;
+  private scrollActiveUntil = 0;
 
   private lastPulseSeen = 0;
   private lastBounceSeq = 0;
@@ -339,6 +356,7 @@ export class DockFlowStage {
   private dragBaseX = 0;
 
   private unsubscribeBridge: (() => void) | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private callbacks: StageCallbacks;
 
   private telemetry: Telemetry = {
@@ -379,10 +397,10 @@ export class DockFlowStage {
 
   private computeTargetDpr(): number {
     const rawDpr = window.devicePixelRatio || 1;
-    const isLargeMonitor = window.innerWidth >= 2200 || window.innerHeight >= 1300;
-    const isHighHz = this.detectedHz >= 115;
-    // Keep GPU frame time < 1.2ms so 144Hz / 165Hz / 240Hz displays never drop frames
-    const maxDpr = isLargeMonitor && isHighHz ? 1.25 : 1.5;
+    const isPhone = window.innerWidth <= 768;
+    const isUltra4K = window.innerWidth >= 2560 || window.innerHeight >= 1440;
+    // Full crisp Retina MSAA (2.0x on MacBooks/desktops, up to 2.5x on 3x phones, 1.75x on 4K high-Hz)
+    const maxDpr = isPhone ? 2.5 : isUltra4K && this.detectedHz >= 115 ? 1.75 : 2.0;
     return Math.min(rawDpr, maxDpr);
   }
 
@@ -402,6 +420,48 @@ export class DockFlowStage {
     return el;
   }
 
+  /**
+   * Caches document-relative coordinates of the 4 3D DOM slots so RAF never calls
+   * getBoundingClientRect() during scroll (eliminates layout thrash & compositor judder).
+   */
+  private refreshSlotCache(): void {
+    const scrollY = window.scrollY;
+    const keys: Array<0 | 1 | 2 | 5> = [0, 1, 2, 5];
+    let foundAny = false;
+    for (const k of keys) {
+      const el = this.getSlotEl(k);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) {
+        this.slotLayoutCache[k] = {
+          docTop: r.top + scrollY,
+          left: r.left,
+          width: r.width,
+          height: r.height,
+        };
+        foundAny = true;
+      }
+    }
+    this.slotCacheValid = foundAny;
+  }
+
+  private getSlotViewportBox(
+    sec: 0 | 1 | 2 | 5
+  ): { top: number; bottom: number; left: number; right: number; width: number; height: number } | null {
+    if (!this.slotCacheValid) this.refreshSlotCache();
+    const cached = this.slotLayoutCache[sec];
+    if (!cached) return null;
+    const top = cached.docTop - window.scrollY;
+    return {
+      top,
+      bottom: top + cached.height,
+      left: cached.left,
+      right: cached.left + cached.width,
+      width: cached.width,
+      height: cached.height,
+    };
+  }
+
   private isStackedLayout(w: number, h: number): boolean {
     const aspect = w / Math.max(1, h);
     if (h <= 540 && aspect >= 1.15) return false; // landscape phone stays 2-column
@@ -410,7 +470,7 @@ export class DockFlowStage {
 
   private getActiveSlotRect(): {
     sec: 0 | 1 | 2 | 5;
-    rect: DOMRect;
+    rect: { top: number; bottom: number; left: number; right: number; width: number; height: number };
     visiblePx: number;
     stacked: boolean;
   } | null {
@@ -420,17 +480,18 @@ export class DockFlowStage {
     const candidates: Array<0 | 1 | 2 | 5> = [0, 1, 2, 5];
 
     if (stacked) {
-      let best: { sec: 0 | 1 | 2 | 5; rect: DOMRect; visiblePx: number; stacked: boolean } | null =
-        null;
+      let best: {
+        sec: 0 | 1 | 2 | 5;
+        rect: { top: number; bottom: number; left: number; right: number; width: number; height: number };
+        visiblePx: number;
+        stacked: boolean;
+      } | null = null;
       for (const s of candidates) {
-        const el = this.getSlotEl(s);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        const visTop = Math.max(0, r.top);
-        const visBot = Math.min(h, r.bottom);
-        const visiblePx = Math.max(0, visBot - visTop);
+        const box = this.getSlotViewportBox(s);
+        if (!box) continue;
+        const visiblePx = Math.max(0, Math.min(h, box.bottom) - Math.max(0, box.top));
         if (!best || visiblePx > best.visiblePx) {
-          best = { sec: s, rect: r, visiblePx, stacked: true };
+          best = { sec: s, rect: box, visiblePx, stacked: true };
         }
       }
       return best;
@@ -439,17 +500,16 @@ export class DockFlowStage {
     const s = this.cur.section;
     const targetSec: 0 | 1 | 2 | 5 =
       s < 0.55 ? 0 : s < 1.55 ? 1 : s < 3.4 ? 2 : 5;
-    const el = this.getSlotEl(targetSec);
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    const visiblePx = Math.max(0, Math.min(h, r.bottom) - Math.max(0, r.top));
-    return { sec: targetSec, rect: r, visiblePx, stacked: false };
+    const box = this.getSlotViewportBox(targetSec);
+    if (!box) return null;
+    const visiblePx = Math.max(0, Math.min(h, box.bottom) - Math.max(0, box.top));
+    return { sec: targetSec, rect: box, visiblePx, stacked: false };
   }
 
   private applyCameraViewOffset(w: number, h: number, ox: number, oy: number): void {
     if (
-      Math.abs(ox - this.lastAppliedOffsetX) < 0.25 &&
-      Math.abs(oy - this.lastAppliedOffsetY) < 0.25 &&
+      Math.abs(ox - this.lastAppliedOffsetX) < 0.005 &&
+      Math.abs(oy - this.lastAppliedOffsetY) < 0.005 &&
       w === this.lastAppliedViewW &&
       h === this.lastAppliedViewH
     ) {
@@ -525,8 +585,9 @@ export class DockFlowStage {
     this.keyLight = new THREE.DirectionalLight(0xffffff, 2.25);
     this.keyLight.position.set(3.2, 7.2, 5.8);
     this.keyLight.castShadow = true;
-    // Crisp 1024px soft shadow map keeps frame times < 1ms for rock-solid 144Hz/240Hz rendering
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    // Crisp 2048px soft studio shadow map eliminates jagged shadow edges on Retina displays
+    const shadowRes = window.innerWidth <= 768 ? 1024 : 2048;
+    this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.keyLight.shadow.camera.near = 1.0;
     this.keyLight.shadow.camera.far = 22.0;
     this.keyLight.shadow.camera.left = -5.5;
@@ -666,6 +727,7 @@ export class DockFlowStage {
   }
 
   private tuneSolidMaterials(root: THREE.Object3D): void {
+    const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = true;
@@ -676,6 +738,12 @@ export class DockFlowStage {
           m.transparent = false;
           m.opacity = 1.0;
           m.depthWrite = true;
+          if (m.map) {
+            m.map.anisotropy = maxAniso;
+            m.map.minFilter = THREE.LinearMipmapLinearFilter;
+            m.map.magFilter = THREE.LinearFilter;
+            m.map.needsUpdate = true;
+          }
           if (!m.userData.origColor) {
             m.userData.origColor = m.color.clone();
             m.userData.origRoughness = m.roughness;
@@ -760,7 +828,9 @@ export class DockFlowStage {
     this.gltfLoader.load(assetUrl('models/genie-window.glb'), (gltf) => {
       if (this.disposed) return;
       const grp = gltf.scene;
-      this.genieTexture = createSolidGenieTexture();
+      this.genieTexture = createSolidGenieTexture(
+        this.renderer.capabilities.getMaxAnisotropy()
+      );
 
       grp.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
@@ -831,12 +901,51 @@ export class DockFlowStage {
       this.wake();
     });
 
+    stageBridge.renderSync = () => this.renderFrameNow();
+
     window.addEventListener('resize', this.handleResize, { passive: true });
+    window.addEventListener('scroll', this.handleScrollWake, { passive: true });
+    window.addEventListener('touchmove', this.handleScrollWake, { passive: true });
+    window.addEventListener('wheel', this.handleScrollWake, { passive: true });
     window.addEventListener('pointermove', this.handlePointerMove, { passive: true });
     window.addEventListener('pointerdown', this.handlePointerDown, { passive: true });
     window.addEventListener('pointerup', this.handlePointerUp, { passive: true });
     window.addEventListener('click', this.handleStageClick);
     document.addEventListener('visibilitychange', this.handleVisibility);
+
+    // Refresh cached DOM slot coordinates when fonts or dynamic panel heights change (zero per-frame reflow)
+    document.fonts?.ready.then(() => {
+      if (!this.disposed) {
+        this.refreshSlotCache();
+        this.wake();
+      }
+    });
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (!this.disposed) {
+          this.slotCacheValid = false;
+          this.refreshSlotCache();
+          this.wake();
+        }
+      });
+      this.resizeObserver.observe(document.body);
+    }
+  }
+
+  private handleScrollWake = (): void => {
+    this.scrollActiveUntil = performance.now() + 260;
+    this.wake();
+  };
+
+  /** Executes one synchronized WebGL frame right inside smoothScroll's RAF tick (0-frame lag). */
+  public renderFrameNow(): void {
+    if (this.disposed || !this.isVisible) return;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.scrollActiveUntil = performance.now() + 220;
+    this.tick(performance.now());
   }
 
   private handlePointerMove = (e: PointerEvent): void => {
@@ -1069,6 +1178,8 @@ export class DockFlowStage {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = aspect;
     this.camera.fov = this.computeAdaptiveFov(aspect);
+    this.slotCacheValid = false;
+    this.refreshSlotCache();
     this.lastAppliedViewW = 0;
     this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
@@ -1115,56 +1226,88 @@ export class DockFlowStage {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     const halfTanV = Math.tan((this.camera.fov * Math.PI) / 360);
-    const activeSlot = this.getActiveSlotRect();
-    const stacked = activeSlot ? activeSlot.stacked : this.isStackedLayout(w, h);
+    const stacked = this.isStackedLayout(w, h);
+    if (!this.slotCacheValid) this.refreshSlotCache();
 
-    // Determine effective visual section (0=Hero, 1=Genie, 2=SmartClose, 5=Download)
-    const effectiveSec = stacked && activeSlot ? activeSlot.sec : clamp(sec, 0, 5);
-    const isHero = effectiveSec < 0.65;
-    const isDownload = effectiveSec > 3.9;
+    if (stacked) {
+      const activeSlot = this.getActiveSlotRect();
+      const effSec = activeSlot ? activeSlot.sec : 0;
+      const isHero = effSec === 0;
+      const isDownload = effSec === 5;
+      const subjectW = isDownload ? 2.55 : isHero ? 6.55 : 5.75;
+      const subjectH = isDownload ? 2.55 : isHero ? 3.85 : 3.55;
+      const lookX = isDownload ? 0.12 : isHero ? 0.10 : 0.0;
+      const lookY = isDownload ? 0.02 : isHero ? 0.16 : -0.06;
+      const lookZ = isDownload ? 0.15 : 0.0;
+      const camY = lookY + (isDownload ? 0.18 : 0.56);
 
-    // Exact world-space subject bounds so 100% of every 3D figure stays centered inside its DOM slot
-    const subjectW = isDownload ? 2.55 : isHero ? 6.55 : 5.75;
-    const subjectH = isDownload ? 2.55 : isHero ? 3.85 : 3.55;
-    const lookX = isDownload ? 0.12 : isHero ? 0.10 : 0.0;
-    const lookY = isDownload ? 0.02 : isHero ? 0.16 : -0.06;
-    const lookZ = isDownload ? 0.15 : 0.0;
-    const camY = lookY + (isDownload ? 0.18 : 0.56);
+      let slotW = w - 28;
+      let slotH = Math.max(190, h * 0.30);
+      let slotCenterX = w * 0.5;
+      let slotCenterY = h * 0.24;
 
-    // Compute exact pixel center & available box of the open 3D DOM slot
-    let slotW = stacked ? w - 28 : w * 0.48;
-    let slotH = stacked ? Math.max(190, h * 0.30) : Math.max(300, h - 160);
-    let slotCenterX = stacked ? w * 0.5 : w * 0.72;
-    let slotCenterY = stacked ? h * 0.24 : h * 0.50;
-
-    if (activeSlot && activeSlot.rect.width > 40) {
-      const r = activeSlot.rect;
-      if (stacked) {
-        const pillReserve = activeSlot.sec === 0 ? 6 : 52;
+      if (activeSlot && activeSlot.rect.width > 40) {
+        const r = activeSlot.rect;
+        const pillReserve = effSec === 0 ? 6 : 52;
         slotW = Math.max(180, r.width);
         slotH = Math.max(145, r.height - pillReserve);
         slotCenterX = r.left + r.width * 0.5;
         slotCenterY = r.top + slotH * 0.5;
-      } else {
-        const topPad = h <= 540 ? 52 : 84;
-        const bottomPad =
-          activeSlot.sec === 0 ? (h <= 540 ? 14 : 28) : h <= 540 ? 50 : 76;
-        slotW = Math.max(240, r.width);
-        slotH = Math.max(200, h - topPad - bottomPad);
-        slotCenterX = r.left + r.width * 0.5;
-        slotCenterY = topPad + slotH * 0.5;
       }
+
+      const zForW = (subjectW * h) / (2 * halfTanV * Math.max(160, slotW * 0.90));
+      const zForH = (subjectH * h) / (2 * halfTanV * Math.max(135, slotH * 0.86));
+      const camZ = clamp(Math.max(zForW, zForH), 5.8, 26.0);
+
+      return {
+        camX: lookX,
+        camY,
+        camZ,
+        lookX,
+        lookY,
+        lookZ,
+        viewOffsetX: w * 0.5 - slotCenterX,
+        viewOffsetY: h * 0.5 - slotCenterY,
+        stacked: true,
+        activeSlotSec: activeSlot?.sec ?? -1,
+        slotVisiblePx: activeSlot?.visiblePx ?? 0,
+      };
     }
 
-    const fillW = stacked ? 0.90 : 0.88;
-    const fillH = stacked ? 0.86 : 0.82;
-    const zForW = (subjectW * h) / (2 * halfTanV * Math.max(160, slotW * fillW));
-    const zForH = (subjectH * h) / (2 * halfTanV * Math.max(135, slotH * fillH));
-    const camZ = clamp(Math.max(zForW, zForH), 5.8, 26.0);
+    // Desktop & Landscape: 100% C2-continuous smoothstep blends (ZERO discrete snaps on scroll!)
+    const clamped = clamp(sec, 0, 5);
+    const heroToMid = smoothstep(0.18, 0.88, clamped);
+    const midToDownload = smoothstep(3.65, 4.78, clamped);
 
-    // Exact pixel offset for PerspectiveCamera.setViewOffset so subject centers on (slotCenterX, slotCenterY)
-    const viewOffsetX = w * 0.5 - slotCenterX;
-    const viewOffsetY = h * 0.5 - slotCenterY;
+    const subjectW = lerp(lerp(6.55, 5.75, heroToMid), 2.55, midToDownload);
+    const subjectH = lerp(lerp(3.85, 3.55, heroToMid), 2.55, midToDownload);
+    const lookX = lerp(lerp(0.10, 0.0, heroToMid), 0.12, midToDownload);
+    const lookY = lerp(lerp(0.16, -0.06, heroToMid), 0.02, midToDownload);
+    const lookZ = lerp(0.0, 0.15, midToDownload);
+    const camY = lookY + lerp(0.56, 0.18, midToDownload);
+
+    const s0 = this.slotLayoutCache[0];
+    const s1 = this.slotLayoutCache[1];
+    const s5 = this.slotLayoutCache[5];
+    const w0 = s0 ? s0.width : w * 0.48;
+    const w1 = s1 ? s1.width : w0;
+    const w5 = s5 ? s5.width : w0;
+    const cx0 = s0 ? s0.left + s0.width * 0.5 : w * 0.72;
+    const cx1 = s1 ? s1.left + s1.width * 0.5 : cx0;
+    const cx5 = s5 ? s5.left + s5.width * 0.5 : cx0;
+
+    const slotW = Math.max(240, lerp(lerp(w0, w1, heroToMid), w5, midToDownload));
+    const slotCenterX = lerp(lerp(cx0, cx1, heroToMid), cx5, midToDownload);
+    const topPad = h <= 540 ? 52 : 84;
+    const baseBot = h <= 540 ? 14 : 28;
+    const pillBot = h <= 540 ? 50 : 74;
+    const bottomPad = lerp(baseBot, pillBot, heroToMid);
+    const slotH = Math.max(200, h - topPad - bottomPad);
+    const slotCenterY = topPad + slotH * 0.5;
+
+    const zForW = (subjectW * h) / (2 * halfTanV * Math.max(160, slotW * 0.88));
+    const zForH = (subjectH * h) / (2 * halfTanV * Math.max(135, slotH * 0.82));
+    const camZ = clamp(Math.max(zForW, zForH), 5.8, 26.0);
 
     return {
       camX: lookX,
@@ -1173,11 +1316,11 @@ export class DockFlowStage {
       lookX,
       lookY,
       lookZ,
-      viewOffsetX,
-      viewOffsetY,
-      stacked,
-      activeSlotSec: activeSlot?.sec ?? -1,
-      slotVisiblePx: activeSlot?.visiblePx ?? 0,
+      viewOffsetX: w * 0.5 - slotCenterX,
+      viewOffsetY: h * 0.5 - slotCenterY,
+      stacked: false,
+      activeSlotSec: clamped < 0.55 ? 0 : clamped < 1.55 ? 1 : clamped < 3.4 ? 2 : 5,
+      slotVisiblePx: h,
     };
   }
 
@@ -1509,7 +1652,12 @@ export class DockFlowStage {
       this.fpsSampleStart = now;
     }
 
-    const stillMoving = this.introActive || maxDelta > 0.00035 || this.draggingMonolith;
+    const stillMoving =
+      this.introActive ||
+      maxDelta > 0.00035 ||
+      this.draggingMonolith ||
+      this.draggingStage ||
+      now < this.scrollActiveUntil;
     if (stillMoving) {
       this.syncCanvasAttributes(false);
       this.rafId = requestAnimationFrame(this.tick);
@@ -1523,13 +1671,19 @@ export class DockFlowStage {
 
   public dispose(): void {
     this.disposed = true;
+    stageBridge.renderSync = null;
     document.body.style.cursor = '';
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
     this.unsubscribeBridge?.();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('scroll', this.handleScrollWake);
+    window.removeEventListener('touchmove', this.handleScrollWake);
+    window.removeEventListener('wheel', this.handleScrollWake);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointerup', this.handlePointerUp);
