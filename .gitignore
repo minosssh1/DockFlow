@@ -63,3 +63,11 @@ CLAUDE.md
 
 # Project specific
 PACKAGE.md
+
+# Release signing secrets (never commit)
+scripts/certs/*.key
+*.key
+*.p12
+*.pem
+*.keychain-db
+.dockflow-signing/
