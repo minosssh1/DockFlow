@@ -26,8 +26,6 @@ xcuserdata/
 *.dSYM.zip
 *.dSYM
 
-# CocoaPods
-Pods/
 *.xcworkspace
 !default.xcworkspace
 
@@ -54,15 +52,11 @@ CLAUDE.md
 
 # Logs
 *.log
-~/Library/Logs/DockMinimizer/
 
 # Temp files
 *.tmp
 *.swp
 *~
-
-# Project specific
-PACKAGE.md
 
 # Release signing secrets (never commit)
 scripts/certs/*.key

@@ -2,16 +2,16 @@
 
 ## Supported Versions
 
-Only the latest release in the `2.x` series receives security and stability fixes:
+Only the latest release in the `3.x` series receives security and stability fixes:
 
 | Version | Supported |
 | ------- | --------- |
-| 2.x     | ✅ Yes    |
-| < 2.0   | ❌ No     |
+| 3.x     | ✅ Yes    |
+| < 3.0   | ❌ No     |
 
 ## Integrity Verification
 
-Every official release on [GitHub Releases](https://github.com/minosssh1/DockFlow/releases) ships with a `DockFlow-Installer.dmg.sha256` checksum file. Built-in auto-updates verify both the SHA-256 digest and the app code signature before applying any update.
+Every official release on [GitHub Releases](https://github.com/minosssh1/DockFlow/releases) ships with a `DockFlow-Installer.dmg.sha256` checksum file. Built-in auto-updates verify the SHA-256 digest, the pinned code-signing leaf certificate (`DockFlow Release 2026`), and Hardened Runtime before applying any update.
 
 ## Reporting a Vulnerability
 

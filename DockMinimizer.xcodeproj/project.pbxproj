@@ -75,7 +75,6 @@
 				AAA109 /* L10n.swift */,
 				AAA304 /* Services */,
 				AAA306 /* Views */,
-				AAA305 /* Resources */,
 				AAA106 /* Assets.xcassets */,
 				AAA107 /* Info.plist */,
 			);
@@ -107,13 +106,6 @@
 				AAA113 /* UpdateService.swift */,
 			);
 			path = Services;
-			sourceTree = "<group>";
-		};
-		AAA305 /* Resources */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = Resources;
 			sourceTree = "<group>";
 		};
 		AAA306 /* Views */ = {
@@ -346,7 +338,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
@@ -356,7 +348,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 3.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dockflow.app;
 				PRODUCT_NAME = DockFlow;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -373,7 +365,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -383,7 +375,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 3.0.0;
+				MARKETING_VERSION = 3.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dockflow.app;
 				PRODUCT_NAME = DockFlow;
 				PROVISIONING_PROFILE_SPECIFIER = "";

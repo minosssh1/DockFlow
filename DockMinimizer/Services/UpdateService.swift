@@ -83,7 +83,7 @@ final class UpdateService: ObservableObject {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             currentVersion = version
         } else {
-            currentVersion = "3.0.0"
+            currentVersion = "3.1.0"
         }
 
         if let savedPolicy = UserDefaults.standard.string(forKey: checkPolicyKey),
