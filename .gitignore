@@ -65,3 +65,8 @@ scripts/certs/*.key
 *.pem
 *.keychain-db
 .dockflow-signing/
+
+# Promo website build artifacts
+website/node_modules/
+website/dist/
+website/*.tsbuildinfo

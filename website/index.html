@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>DockFlow — Управление Dock и окнами для macOS</title>
+    <meta
+      name="description"
+      content="Нативная macOS-утилита: сворачивание окон кликом по Dock с эффектом Джинна, полное завершение при закрытии последнего окна с сохранением вкладок и исключения для фоновых программ."
+    />
+    <script>
+      (function () {
+        var saved = null;
+        try { saved = localStorage.getItem('dockflow-theme'); } catch (e) {}
+        var isDark = saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+      })();
+    </script>
+    <link rel="icon" type="image/png" href="./assets/dockflow-icon.png" />
+    <link rel="preload" as="image" href="./assets/hero-poster.webp" type="image/webp" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
