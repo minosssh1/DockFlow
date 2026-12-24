@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Menu, Moon, Sun, X } from 'lucide-react';
 import { DOCKFLOW_META } from '../data/dockflowData';
 import { stageBridge, type ResolvedTheme } from '../scene/stageBridge';
 
@@ -14,6 +14,7 @@ export function TopNav() {
   const [theme, setTheme] = useState<ResolvedTheme>(() =>
     document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
   );
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     stageBridge.update({ theme });
@@ -37,6 +38,22 @@ export function TopNav() {
     return () => mq.removeEventListener('change', onSystemChange);
   }, [theme]);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onResize = () => {
+      if (window.innerWidth > 1024) setMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
   const toggleTheme = () => {
     const next: ResolvedTheme = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
@@ -52,7 +69,12 @@ export function TopNav() {
   return (
     <header className="top-nav">
       <div className="top-nav__inner">
-        <a href="#hero" className="top-nav__brand" aria-label="DockFlow — наверх">
+        <a
+          href="#hero"
+          className="top-nav__brand"
+          aria-label="DockFlow — наверх"
+          onClick={() => setMenuOpen(false)}
+        >
           <span className="top-nav__mark" aria-hidden="true">
             <span className="top-nav__mark-win" />
             <span className="top-nav__mark-dock" />
@@ -99,8 +121,47 @@ export function TopNav() {
           <a href={DOCKFLOW_META.dmgUrl} className="top-nav__cta">
             Скачать
           </a>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            className="top-nav__menu-btn"
+            aria-expanded={menuOpen}
+            aria-controls="mobile-nav-drawer"
+            aria-label={menuOpen ? 'Закрыть меню' : 'Открыть меню'}
+          >
+            {menuOpen ? <X size={16} aria-hidden="true" /> : <Menu size={16} aria-hidden="true" />}
+          </button>
         </div>
       </div>
+
+      {menuOpen && (
+        <nav
+          id="mobile-nav-drawer"
+          className="mobile-nav-drawer"
+          aria-label="Мобильная навигация"
+        >
+          {NAV_ITEMS.map((item) => (
+            <a
+              key={item.href}
+              href={item.href}
+              className="mobile-nav-drawer__link"
+              onClick={() => setMenuOpen(false)}
+            >
+              {item.label}
+            </a>
+          ))}
+          <a
+            href={DOCKFLOW_META.repoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mobile-nav-drawer__link mobile-nav-drawer__link--muted"
+            onClick={() => setMenuOpen(false)}
+          >
+            GitHub · v{DOCKFLOW_META.version}
+          </a>
+        </nav>
+      )}
     </header>
   );
 }
