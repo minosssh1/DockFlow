@@ -8,8 +8,29 @@
 
 export function initSmoothScroll(onScrollFrame?: () => void): () => void {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduced) {
-    return () => {};
+  const ua = navigator.userAgent || '';
+  const platform = navigator.platform || '';
+  const isAppleDesktop = /Mac/i.test(platform) && !/iPhone|iPad|iPod/i.test(ua);
+
+  // On Windows & Linux (AMD / NVIDIA / Intel), let the browser's hardware compositor thread
+  // drive wheel scrolling natively (passive, zero main-thread blocking, zero scroll stutter!).
+  // Keep smooth anchor jumps everywhere and silky trackpad/wheel smoothing on macOS.
+  if (reduced || !isAppleDesktop) {
+    const onAnchorOnly = (e: MouseEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target.closest('a[href^="#"]') : null;
+      if (!target) return;
+      const href = target.getAttribute('href');
+      if (!href || href === '#') return;
+      const dest = document.querySelector<HTMLElement>(href);
+      if (!dest) return;
+      e.preventDefault();
+      const top = Math.max(0, dest.getBoundingClientRect().top + window.scrollY - 76);
+      window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+    };
+    window.addEventListener('click', onAnchorOnly);
+    return () => {
+      window.removeEventListener('click', onAnchorOnly);
+    };
   }
 
   let targetY = window.scrollY;
