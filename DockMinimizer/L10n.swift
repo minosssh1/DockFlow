@@ -1188,4 +1188,103 @@ enum L10n {
             uk: "Немає прав на запис у папку встановлення програми. Перемістіть DockFlow у /Applications або оновіть вручну."
         )
     }
+
+    static var permissionStaleTitle: String {
+        lm.text(
+            ru: "Нужно обновить разрешение Универсального доступа",
+            en: "Accessibility Permission Needs Refresh",
+            zh: "需要刷新辅助功能权限",
+            uk: "Потрібно оновити дозвіл Універсального доступу"
+        )
+    }
+
+    static var permissionStaleMessage: String {
+        lm.text(
+            ru: "После обновления macOS могла сбросить разрешение. Если DockFlow уже включён в списке, нажмите «Сбросить и запросить заново» или удалите его кнопкой «–» и добавьте снова.",
+            en: "After updating, macOS may have reset this permission. If DockFlow is already turned on in the list, click “Reset and Request Again”, or remove it with “–” and add it back.",
+            zh: "更新后 macOS 可能已重置此权限。如果列表中 DockFlow 已处于开启状态，请点击“重置并重新请求”，或使用“–”移除后重新添加。",
+            uk: "Після оновлення macOS могла скинути цей дозвіл. Якщо DockFlow уже ввімкнено у списку, натисніть «Скинути й запросити знову» або видаліть його кнопкою «–» і додайте знову."
+        )
+    }
+
+    static var resetAndRequestPermission: String {
+        lm.text(
+            ru: "Сбросить и запросить заново",
+            en: "Reset and Request Again",
+            zh: "重置并重新请求",
+            uk: "Скинути й запросити знову"
+        )
+    }
+
+    static var permissionResetFailedTitle: String {
+        lm.text(
+            ru: "Не удалось сбросить разрешение автоматически",
+            en: "Could Not Reset Permission Automatically",
+            zh: "无法自动重置权限",
+            uk: "Не вдалося скинути дозвіл автоматично"
+        )
+    }
+
+    static var permissionResetFailedMessage: String {
+        lm.text(
+            ru: "Откройте «Системные настройки → Конфиденциальность → Универсальный доступ», удалите DockFlow кнопкой «–» и добавьте его снова.",
+            en: "Open System Settings → Privacy & Security → Accessibility, remove DockFlow using “–”, and add it back manually.",
+            zh: "请打开“系统设置 → 隐私与安全性 → 辅助功能”，使用“–”移除 DockFlow 后手动重新添加。",
+            uk: "Відкрийте «Системні параметри → Приватність → Універсальний доступ», видаліть DockFlow кнопкою «–» і додайте його знову."
+        )
+    }
+
+    static var accessibilityMissingTooltip: String {
+        lm.text(
+            ru: "DockFlow — нет доступа к Универсальному доступу",
+            en: "DockFlow — Accessibility permission missing",
+            zh: "DockFlow — 缺少辅助功能权限",
+            uk: "DockFlow — немає доступу до Універсального доступу"
+        )
+    }
+
+    static var fixAccessibilityMenuItem: String {
+        lm.text(
+            ru: "⚠️ Исправить доступ Универсального доступа…",
+            en: "⚠️ Fix Accessibility Permission…",
+            zh: "⚠️ 修复辅助功能权限…",
+            uk: "⚠️ Виправити дозвіл Універсального доступу…"
+        )
+    }
+
+    static var updateSignatureUntrustedError: String {
+        lm.text(
+            ru: "Подпись обновления не совпадает с официальным ключом DockFlow — установка отменена.",
+            en: "Update signature does not match the official DockFlow signing key — installation cancelled.",
+            zh: "更新签名与官方 DockFlow 签名密钥不匹配 — 已取消安装。",
+            uk: "Підпис оновлення не збігається з офіційним ключем DockFlow — встановлення скасовано."
+        )
+    }
+
+    static var updateDowngradeRejectedError: String {
+        lm.text(
+            ru: "Обнаружена попытка отката на более старую или такую же версию — установка отменена.",
+            en: "Update bundle version is not newer than the installed version — installation cancelled.",
+            zh: "检测到降级或同版本更新 — 已取消安装。",
+            uk: "Виявлено спробу відкату на старішу або ту саму версію — встановлення скасовано."
+        )
+    }
+
+    static var updateUntrustedURLError: String {
+        lm.text(
+            ru: "Недопустимый адрес загрузки обновления — операция отклонена.",
+            en: "Untrusted update download URL — operation rejected.",
+            zh: "更新下载地址不受信任 — 操作已拒绝。",
+            uk: "Неприпустима адреса завантаження оновлення — операцію відхилено."
+        )
+    }
+
+    static var updateIncompatibleArchError: String {
+        lm.text(
+            ru: "Загруженное обновление не поддерживает архитектуру этого Mac.",
+            en: "The downloaded update does not support this Mac's CPU architecture.",
+            zh: "下载的更新不支持此 Mac 的处理器架构。",
+            uk: "Завантажене оновлення не підтримує архітектуру цього Mac."
+        )
+    }
 }

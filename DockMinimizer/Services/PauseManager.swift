@@ -41,10 +41,12 @@ final class PauseManager: ObservableObject {
     private struct PauseState {
         var isPaused: Bool = false
         var resumeDate: Date? = nil
+        var generation: UInt64 = 0
     }
 
     private let stateLock = OSAllocatedUnfairLock<PauseState>(initialState: PauseState())
     private let pausedUntilKey = "pausedUntilTimestamp"
+    private let pausedIndefinitelyKey = "dockflowPausedIndefinitely"
     private var resumeTimer: Timer?
 
     @Published private(set) var isPaused: Bool = false
@@ -58,19 +60,20 @@ final class PauseManager: ObservableObject {
 
     /// Lock-protected pause check usable from background event/file queues; auto-resumes once expired.
     var isPausedNow: Bool {
-        let (paused, targetDate) = stateLock.withLock { state -> (Bool, Date?) in
+        let (paused, expiredGen) = stateLock.withLock { state -> (Bool, UInt64?) in
             guard state.isPaused else { return (false, nil) }
             if let date = state.resumeDate, Date() >= date {
                 state.isPaused = false
                 state.resumeDate = nil
-                return (false, date)
+                state.generation &+= 1
+                return (false, state.generation)
             }
-            return (true, state.resumeDate)
+            return (true, nil)
         }
 
-        if !paused, targetDate != nil {
+        if !paused, let expiredGen {
             DispatchQueue.main.async { [weak self] in
-                self?.resume(manual: false)
+                self?.resume(manual: false, expectedGeneration: expiredGen)
             }
         }
         return paused
@@ -102,14 +105,28 @@ final class PauseManager: ObservableObject {
 
     private func applySavedPreference(notifyServices: Bool) {
         let defaults = UserDefaults.standard
+        let indefinite = defaults.bool(forKey: pausedIndefinitelyKey)
         let ts = defaults.double(forKey: pausedUntilKey)
         let now = Date().timeIntervalSince1970
 
-        if ts > now {
+        if indefinite {
+            stateLock.withLock { state in
+                state.isPaused = true
+                state.resumeDate = nil
+                state.generation &+= 1
+            }
+            publishState(paused: true, resumeDate: nil)
+            cancelTimer()
+            if notifyServices {
+                DockMonitor.shared.setPaused(true)
+                AutoQuitter.shared.disarmAll()
+            }
+        } else if ts > now {
             let target = Date(timeIntervalSince1970: ts)
             stateLock.withLock { state in
                 state.isPaused = true
                 state.resumeDate = target
+                state.generation &+= 1
             }
             publishState(paused: true, resumeDate: target)
             scheduleTimer(until: target)
@@ -124,6 +141,7 @@ final class PauseManager: ObservableObject {
             stateLock.withLock { state in
                 state.isPaused = false
                 state.resumeDate = nil
+                state.generation &+= 1
             }
             publishState(paused: false, resumeDate: nil)
             cancelTimer()
@@ -140,13 +158,16 @@ final class PauseManager: ObservableObject {
         stateLock.withLock { state in
             state.isPaused = true
             state.resumeDate = targetDate
+            state.generation &+= 1
         }
 
         let defaults = UserDefaults.standard
         if let targetDate {
             defaults.set(targetDate.timeIntervalSince1970, forKey: pausedUntilKey)
+            defaults.removeObject(forKey: pausedIndefinitelyKey)
         } else {
             defaults.removeObject(forKey: pausedUntilKey)
+            defaults.set(true, forKey: pausedIndefinitelyKey)
         }
 
         publishState(paused: true, resumeDate: targetDate)
@@ -163,15 +184,24 @@ final class PauseManager: ObservableObject {
         }
     }
 
-    /// Resumes DockFlow automation immediately.
-    func resume(manual: Bool = true) {
-        cancelTimer()
-
-        stateLock.withLock { state in
+    /// Resumes DockFlow automation immediately. When `expectedGeneration` is supplied, stale auto-resume calls are ignored (prevents ABA races).
+    func resume(manual: Bool = true, expectedGeneration: UInt64? = nil) {
+        let accepted = stateLock.withLock { state -> Bool in
+            if let expectedGeneration, state.generation != expectedGeneration {
+                return false
+            }
             state.isPaused = false
             state.resumeDate = nil
+            state.generation &+= 1
+            return true
         }
-        UserDefaults.standard.removeObject(forKey: pausedUntilKey)
+        guard accepted else { return }
+
+        cancelTimer()
+
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: pausedUntilKey)
+        defaults.removeObject(forKey: pausedIndefinitelyKey)
 
         publishState(paused: false, resumeDate: nil)
         DockMonitor.shared.setPaused(false)
@@ -187,12 +217,12 @@ final class PauseManager: ObservableObject {
 
     /// Verifies whether a scheduled pause has expired and resumes automatically if needed.
     func checkExpiration() {
-        let shouldResume = stateLock.withLock { state -> Bool in
-            guard state.isPaused, let target = state.resumeDate else { return false }
-            return Date() >= target
+        let expiredGen = stateLock.withLock { state -> UInt64? in
+            guard state.isPaused, let target = state.resumeDate, Date() >= target else { return nil }
+            return state.generation
         }
-        if shouldResume {
-            resume(manual: false)
+        if let expiredGen {
+            resume(manual: false, expectedGeneration: expiredGen)
         }
     }
 

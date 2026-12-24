@@ -14,6 +14,8 @@ private struct DockGeometrySnapshot {
     var dockBounds: CGRect = .zero
     var items: [DockTileInfo] = []
     var displayBounds: [CGRect] = []
+    var orientation: String = "bottom"
+    var bundleIDCache: [String: String] = [:]
 }
 
 private func dockObserverCallback(
@@ -55,34 +57,80 @@ final class DockGeometryService {
     // MARK: - Public Lookup (Zero-IPC Fast Path)
 
     /// Returns the Dock application tile under `clickPoint` (Quartz top-left global coordinates).
-    /// Performs zero IPC for clicks outside Dock edges; performs at most one bounded 25ms refresh
-    /// if the click lands inside a Dock screen edge and cache missed (e.g., auto-hide reveal or magnification).
+    /// Zero-IPC fast path outside the cached Dock edge/bounds; when inside the Dock area, checks
+    /// the real `AXList` tile area (not Dock's fullscreen layer-20 overlay) and runs a live AX hit-test
+    /// so magnified Dock icons always resolve to the tile actually under the cursor.
     func itemAt(_ clickPoint: CGPoint) -> DockTileInfo? {
         let snapshot = stateLock.withLock { $0 }
 
-        if let hit = snapshot.items.first(where: { $0.rect.contains(clickPoint) }) {
-            return hit
-        }
-
-        // Only query Dock synchronously if the click is actually inside the Dock area or near a Dock edge.
-        let expandedDock = snapshot.dockBounds.isEmpty ? .zero : snapshot.dockBounds.insetBy(dx: -36, dy: -36)
-        let nearEdge = isNearAnyDisplayEdge(clickPoint, displayBounds: snapshot.displayBounds)
+        let expandedDock = snapshot.dockBounds.isEmpty ? .zero : snapshot.dockBounds.insetBy(dx: -48, dy: -48)
+        let nearEdge = snapshot.dockBounds.isEmpty && isNearDockEdge(clickPoint, displayBounds: snapshot.displayBounds, orientation: snapshot.orientation)
         guard expandedDock.contains(clickPoint) || nearEdge else {
             return nil
         }
 
-        let now = DispatchTime.now().uptimeNanoseconds
-        let shouldThrottle = stateLock.withLock { _ -> Bool in
-            if now &- lastSyncRefreshNs < 50_000_000 { // 50ms debounce
-                return true
-            }
-            lastSyncRefreshNs = now
-            return false
-        }
-        guard !shouldThrottle else { return nil }
+        // Live AX hit-test guarantees we never act on a stale cached tile during Magnification, Auto-hide, or Fullscreen.
+        return liveDockItemAt(clickPoint)
+    }
 
-        let updated = performRefreshSync()
-        return updated.items.first(where: { $0.rect.contains(clickPoint) })
+    private static func currentDockOrientation() -> String {
+        (CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String)?.lowercased() ?? "bottom"
+    }
+
+    private func cachedBundleID(for url: URL) -> String? {
+        let key = url.standardizedFileURL.path
+        if let hit = stateLock.withLock({ $0.bundleIDCache[key] }) {
+            return hit.isEmpty ? nil : hit
+        }
+        let bid = Bundle(url: url)?.bundleIdentifier ?? ""
+        stateLock.withLock { $0.bundleIDCache[key] = bid }
+        return bid.isEmpty ? nil : bid
+    }
+
+    private func liveDockItemAt(_ point: CGPoint) -> DockTileInfo? {
+        guard AXIsProcessTrusted(),
+              let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+            return nil
+        }
+        let dockPID = dockApp.processIdentifier
+        let systemWide = AXUIElementCreateSystemWide()
+        AXHelper.setTimeout(systemWide, AXHelper.tapTimeout)
+
+        var hitElem: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hitElem) == .success,
+              let startElement = hitElem else {
+            return nil
+        }
+
+        var current: AXUIElement? = startElement
+        for _ in 0..<3 {
+            guard let elem = current else { break }
+            AXHelper.setTimeout(elem, AXHelper.tapTimeout)
+
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(elem, &pid) == .success, pid == dockPID else {
+                // Cursor hit another application's window (e.g. Auto-hide / Fullscreen), never fall back to stale cache.
+                return nil
+            }
+
+            if AXHelper.copyString(elem, kAXSubroleAttribute as String) == "AXApplicationDockItem" {
+                let rect = AXHelper.copyFrame(elem) ?? .zero
+                let title = AXHelper.copyString(elem, kAXTitleAttribute as String) ?? ""
+                let url = AXHelper.copyURL(elem, "AXURL")
+                let bundleID = url.flatMap { cachedBundleID(for: $0) }
+                let isRunning = AXHelper.copyBool(elem, "AXIsApplicationRunning") ?? false
+                return DockTileInfo(
+                    rect: rect,
+                    title: title,
+                    url: url,
+                    bundleIdentifier: bundleID,
+                    isRunning: isRunning
+                )
+            }
+
+            current = AXHelper.asElement(AXHelper.copyValue(elem, kAXParentAttribute as String))
+        }
+        return nil
     }
 
     func scheduleRefresh() {
@@ -302,7 +350,15 @@ final class DockGeometryService {
             }
         }
 
-        let snapshot = DockGeometrySnapshot(dockBounds: dockBounds, items: parsedItems, displayBounds: displays)
+        let orientation = Self.currentDockOrientation()
+        let existingCache = stateLock.withLock { $0.bundleIDCache }
+        let snapshot = DockGeometrySnapshot(
+            dockBounds: dockBounds,
+            items: parsedItems,
+            displayBounds: displays,
+            orientation: orientation,
+            bundleIDCache: existingCache
+        )
         stateLock.withLock { $0 = snapshot }
         return snapshot
     }
@@ -319,14 +375,17 @@ final class DockGeometryService {
         return displayIDs.prefix(Int(displayCount)).map { CGDisplayBounds($0) }
     }
 
-    private func isNearAnyDisplayEdge(_ point: CGPoint, displayBounds: [CGRect]) -> Bool {
-        let edgeThreshold: CGFloat = 150
+    private func isNearDockEdge(_ point: CGPoint, displayBounds: [CGRect], orientation: String) -> Bool {
+        let edgeThreshold: CGFloat = 140
         for bounds in displayBounds {
             guard bounds.contains(point) else { continue }
-            if point.y >= bounds.maxY - edgeThreshold ||
-               point.x <= bounds.minX + edgeThreshold ||
-               point.x >= bounds.maxX - edgeThreshold {
-                return true
+            switch orientation {
+            case "left":
+                if point.x <= bounds.minX + edgeThreshold { return true }
+            case "right":
+                if point.x >= bounds.maxX - edgeThreshold { return true }
+            default:
+                if point.y >= bounds.maxY - edgeThreshold { return true }
             }
         }
         return false

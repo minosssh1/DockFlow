@@ -167,9 +167,16 @@ final class UpdateDownloader: NSObject, URLSessionDownloadDelegate {
         cancel()
     }
 
+    private static let maxDownloadBytes: Int64 = 150 * 1024 * 1024 // 150 MB safety cap
+
     func start(url: URL) {
         // Invalidate any prior session/task before creating a new one (prevents URLSession leaks on retry)
         cancel()
+
+        guard UpdateURLValidator.isTrustedAssetDownloadURL(url) else {
+            onComplete?(.failure(UpdateError.untrustedURL))
+            return
+        }
 
         guard let stageDir = UpdateService.createPrivateStagingDirectory() else {
             onComplete?(.failure(UpdateError.stagingDirectoryError))
@@ -207,11 +214,31 @@ final class UpdateDownloader: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(
         _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let targetURL = request.url, UpdateURLValidator.isTrustedRedirectURL(targetURL) else {
+            LogService.shared.log(level: .error, category: "UpdateDownloader", message: "Blocked untrusted download redirect")
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(
+        _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
         didWriteData bytesWritten: Int64,
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
+        if totalBytesWritten > Self.maxDownloadBytes || totalBytesExpectedToWrite > Self.maxDownloadBytes {
+            cancel()
+            onComplete?(.failure(UpdateError.invalidResponse))
+            return
+        }
         let progress: Double
         if totalBytesExpectedToWrite > 0 {
             progress = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0.0), 1.0)
@@ -234,8 +261,21 @@ final class UpdateDownloader: NSObject, URLSessionDownloadDelegate {
             }
         }
 
-        guard let stageDir = stageDirectory ?? UpdateService.createPrivateStagingDirectory() else {
-            onComplete?(.failure(UpdateError.stagingDirectoryError))
+        // Ignore stale callbacks if cancel() already invalidated this session or removed stageDirectory.
+        guard self.session === session, let stageDir = stageDirectory else {
+            return
+        }
+
+        guard let httpResp = downloadTask.response as? HTTPURLResponse else {
+            try? FileManager.default.removeItem(at: stageDir)
+            stageDirectory = nil
+            onComplete?(.failure(UpdateError.invalidResponse))
+            return
+        }
+        guard httpResp.statusCode == 200 else {
+            try? FileManager.default.removeItem(at: stageDir)
+            stageDirectory = nil
+            onComplete?(.failure(UpdateError.httpError(statusCode: httpResp.statusCode)))
             return
         }
 

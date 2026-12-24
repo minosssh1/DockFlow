@@ -1,5 +1,8 @@
 import Cocoa
 
+@_silgen_name("_AXUIElementGetWindow")
+func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
+
 /// Low-level Accessibility helpers with bounded IPC timeouts.
 enum AXHelper {
     static let defaultTimeout: Float = 0.10
@@ -7,6 +10,21 @@ enum AXHelper {
 
     static func setTimeout(_ element: AXUIElement, _ seconds: Float = defaultTimeout) {
         AXUIElementSetMessagingTimeout(element, seconds)
+    }
+
+    static func asElement(_ ref: AnyObject?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return unsafeBitCast(ref, to: AXUIElement.self)
+    }
+
+    static func windowID(for element: AXUIElement) -> CGWindowID? {
+        var wid: CGWindowID = 0
+        guard _AXUIElementGetWindow(element, &wid) == .success, wid != 0 else {
+            return nil
+        }
+        return wid
     }
 
     static func copyValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
@@ -97,18 +115,40 @@ enum AppPolicy {
         "com.kagi.kagimacOS"
     ]
 
-    static func isQuitExcluded(app: NSRunningApplication) -> Bool {
+    /// Built-in resident menu-bar agents that run as `.regular` while Settings/Dashboard is open.
+    static let residentMenuBarBundleIDs: Set<String> = [
+        "com.docker.docker",
+        "dev.orbstack.OrbStack",
+        "com.1password.1password",
+        "com.openai.chat",
+        "pl.maketheweb.cleanshotx",
+        "com.getdropbox.dropbox"
+    ]
+
+    static func isQuitExcluded(app: NSRunningApplication, includeUserAndMenuBarExclusions: Bool = true) -> Bool {
         if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
             return true
         }
-        guard let bid = app.bundleIdentifier else { return false }
-        if bid == Bundle.main.bundleIdentifier || bid == "com.dockflow.app" || bid == "com.jacktony.dockminimizer" {
+        if let bid = app.bundleIdentifier {
+            if bid == Bundle.main.bundleIdentifier || bid == "com.dockflow.app" || bid == "com.jacktony.dockminimizer" {
+                return true
+            }
+            if systemExcludedBundleIDs.contains(bid) {
+                return true
+            }
+            if includeUserAndMenuBarExclusions {
+                if residentMenuBarBundleIDs.contains(bid) {
+                    return true
+                }
+                if AppExclusionManager.shared.isExcluded(bundleIdentifier: bid) {
+                    return true
+                }
+            }
+        }
+        if includeUserAndMenuBarExclusions && WindowClassifier.hasMenuBarStatusItem(for: app.processIdentifier) {
             return true
         }
-        if systemExcludedBundleIDs.contains(bid) {
-            return true
-        }
-        return AppExclusionManager.shared.isExcluded(bundleIdentifier: bid)
+        return false
     }
 
     static func isSessionPreservingBrowser(bundleIdentifier: String?) -> Bool {
@@ -120,6 +160,7 @@ enum AppPolicy {
 /// Represents a classified user window belonging to a running application.
 struct ClassifiedWindow {
     let element: AXUIElement
+    let windowID: CGWindowID?
     let subrole: String
     let frame: CGRect
     let isMinimized: Bool
@@ -150,10 +191,11 @@ enum WindowClassifier {
             return []
         }
 
-        let onScreenFrames = activeOnScreenWindowFrames(for: pid)
+        let (onScreenWindowIDs, onScreenFrames) = activeOnScreenWindowInfo(for: pid)
 
         struct RawEntry {
             let element: AXUIElement
+            let windowID: CGWindowID?
             let subrole: String
             let frame: CGRect
             let isMinimized: Bool
@@ -201,8 +243,10 @@ enum WindowClassifier {
                 hasMinimizeButton = AXHelper.copyValue(win, kAXMinimizeButtonAttribute as String) != nil
             }
 
+            let wid = AXHelper.windowID(for: win)
             rawEntries.append(RawEntry(
                 element: win,
+                windowID: wid,
                 subrole: subrole,
                 frame: frame,
                 isMinimized: isMinimized,
@@ -232,6 +276,9 @@ enum WindowClassifier {
             let isOnSpace: Bool
             if entry.isMinimized {
                 isOnSpace = false
+            } else if let wid = entry.windowID, !onScreenWindowIDs.isEmpty {
+                // Exact CGWindowID match prevents false positives across Spaces with identical maximized CGRects.
+                isOnSpace = onScreenWindowIDs.contains(wid)
             } else if onScreenFrames.isEmpty {
                 // If WindowServer reports zero layer-0 windows, window is hidden or off-Space.
                 isOnSpace = false
@@ -246,6 +293,7 @@ enum WindowClassifier {
 
             result.append(ClassifiedWindow(
                 element: entry.element,
+                windowID: entry.windowID,
                 subrole: entry.subrole,
                 frame: entry.frame,
                 isMinimized: entry.isMinimized,
@@ -344,7 +392,7 @@ enum WindowClassifier {
 
     /// Checks whether a browser or app has additional non-primary windows (extra windows, DevTools, PiP, downloads)
     /// or open sheets/modals besides `primaryWindow`, preventing premature instant termination.
-    static func hasAuxiliaryOrModalWindows(for pid: pid_t, excluding primaryWindow: AXUIElement) -> Bool {
+    static func hasAuxiliaryOrModalWindows(for pid: pid_t, excluding primaryWindow: AXUIElement? = nil) -> Bool {
         if hasOpenModalOrSheet(for: pid) {
             return true
         }
@@ -364,7 +412,7 @@ enum WindowClassifier {
         ]
 
         for win in windows {
-            if CFEqual(win, primaryWindow) {
+            if let primaryWindow, CFEqual(win, primaryWindow) {
                 continue
             }
 
@@ -404,12 +452,120 @@ enum WindowClassifier {
         return false
     }
 
-    /// Returns Quartz-coordinate rectangles of all on-screen layer-0 windows for the given PID.
-    private static func activeOnScreenWindowFrames(for pid: pid_t) -> [CGRect] {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return []
+    /// Detects active Picture-in-Picture windows for Safari (`com.apple.PIPAgent` runs in a separate PID).
+    static func hasActivePictureInPicture(for app: NSRunningApplication) -> Bool {
+        guard let bid = app.bundleIdentifier,
+              bid == "com.apple.Safari" || bid == "com.apple.SafariTechnologyPreview" else {
+            return false
+        }
+        let pipPIDs = Set(
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.PIPAgent")
+                .map { $0.processIdentifier }
+        )
+        guard !pipPIDs.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for info in list {
+            guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+                  pipPIDs.contains(ownerPID),
+                  let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  rect.width >= 60, rect.height >= 40 else {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Returns true if the process owns real layer-0 windows on another Mission Control / Fullscreen Space.
+    /// Excludes empty-titled untitled helper windows (when titles are exposed) and AppKit/WebKit's hidden
+    /// 500x500 bottom-left placeholder backing window observed on Safari WebApps.
+    static func hasWindowsOnOtherSpaces(for pid: pid_t, excludingWindowIDs knownIDs: Set<CGWindowID>) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        for info in list {
+            guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+                  ownerPID == pid,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  layer == 0,
+                  let widNum = info[kCGWindowNumber as String] as? NSNumber else {
+                continue
+            }
+            let wid = CGWindowID(widNum.uint32Value)
+            if knownIDs.contains(wid) {
+                continue
+            }
+            let isOnScreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
+            if isOnScreen {
+                continue
+            }
+            let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
+            guard alpha > 0.05,
+                  let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  rect.width >= 80, rect.height >= 80 else {
+                continue
+            }
+            // Skip AppKit/WebKit hidden 500x500 bottom-left placeholder windows (e.g. Safari WebApps).
+            if abs(rect.width - 500) <= 2 && abs(rect.height - 500) <= 2 &&
+               abs(rect.origin.x) <= 2 && abs(rect.maxY - mainHeight) <= 4 {
+                continue
+            }
+            // When macOS exposes window names (Screen Recording granted), skip nameless helper windows.
+            if let winName = info[kCGWindowName as String] as? String, winName.isEmpty {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Detects whether a process exposes a menu-bar status item (protects Docker, OrbStack, 1Password, ChatGPT, etc.).
+    static func hasMenuBarStatusItem(for pid: pid_t) -> Bool {
+        if AXIsProcessTrusted() {
+            let axApp = AXUIElementCreateApplication(pid)
+            AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
+            if let extras = AXHelper.asElement(AXHelper.copyValue(axApp, kAXExtrasMenuBarAttribute as String)) {
+                AXHelper.setTimeout(extras, AXHelper.defaultTimeout)
+                if let children = AXHelper.copyValue(extras, kAXChildrenAttribute as String) as? [AXUIElement],
+                   !children.isEmpty {
+                    return true
+                }
+            }
         }
 
+        let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+        guard let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for info in list {
+            guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+                  ownerPID == pid,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  layer == statusLayer,
+                  let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  rect.minY <= 12,
+                  rect.height >= 16, rect.height <= 48,
+                  rect.width >= 10, rect.width <= 300 else {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Returns on-screen layer-0 `CGWindowID`s and Quartz rectangles for the given PID.
+    private static func activeOnScreenWindowInfo(for pid: pid_t) -> (Set<CGWindowID>, [CGRect]) {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return ([], [])
+        }
+
+        var ids = Set<CGWindowID>()
         var frames: [CGRect] = []
         for info in list {
             guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
@@ -422,8 +578,11 @@ enum WindowClassifier {
             }
             if rect.width >= 40 && rect.height >= 40 {
                 frames.append(rect)
+                if let widNum = info[kCGWindowNumber as String] as? NSNumber {
+                    ids.insert(CGWindowID(widNum.uint32Value))
+                }
             }
         }
-        return frames
+        return (ids, frames)
     }
 }

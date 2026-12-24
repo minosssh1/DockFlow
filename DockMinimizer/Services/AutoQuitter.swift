@@ -249,6 +249,17 @@ final class AutoQuitter: NSObject {
         }
 
         let remainingWindows = WindowClassifier.classifyWindows(for: pid)
+        let knownIDs = Set(remainingWindows.compactMap { $0.windowID })
+
+        // Never kill apps with active PiP, auxiliary windows (e.g., Chromium/Zoom/Teams floating windows),
+        // or real windows living on another Mission Control / Fullscreen Space.
+        if WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: nil) ||
+           WindowClassifier.hasActivePictureInPicture(for: app) ||
+           WindowClassifier.hasWindowsOnOtherSpaces(for: pid, excludingWindowIDs: knownIDs) {
+            disarmClose(pid: pid, expectedGeneration: expectedGeneration)
+            return
+        }
+
         if remainingWindows.isEmpty {
             disarmClose(pid: pid, expectedGeneration: expectedGeneration)
             let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")

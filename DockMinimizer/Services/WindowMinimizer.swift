@@ -9,6 +9,20 @@ final class WindowMinimizer {
 
     private init() {}
 
+    /// Reliably activates an app on macOS 14/15 from a background `.accessory` utility, preserving window focus.
+    static func activateAppReliably(_ app: NSRunningApplication, raiseWindow: AXUIElement? = nil) {
+        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
+        _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if let raiseWindow {
+            AXHelper.setTimeout(raiseWindow, AXHelper.defaultTimeout)
+            _ = AXUIElementPerformAction(raiseWindow, kAXRaiseAction as CFString)
+        }
+        DispatchQueue.main.async {
+            app.activate(options: [.activateAllWindows])
+        }
+    }
+
     /// Toggles minimization state of the given application.
     /// - Returns: `true` if the Dock click should be consumed, `false` if Dock should handle it natively.
     @discardableResult
@@ -38,15 +52,14 @@ final class WindowMinimizer {
         if visibleWindows.isEmpty {
             if classified.count > 1 {
                 var restoredCount = 0
-                for winInfo in classified {
+                // Restore in reverse order so the previously top-most window finishes on top (preserving Z-order).
+                for winInfo in classified.reversed() {
                     if AXUIElementSetAttributeValue(winInfo.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
                         restoredCount += 1
                     }
                 }
                 if restoredCount > 0 {
-                    DispatchQueue.main.async {
-                        app.activate()
-                    }
+                    Self.activateAppReliably(app, raiseWindow: classified.first?.element)
                     LogService.shared.log(category: "WindowMinimizer", message: "Restored \(restoredCount) minimized windows for \(appName)")
                     HapticFeedbackService.shared.playTap()
                     return true
@@ -57,9 +70,28 @@ final class WindowMinimizer {
             return false
         }
 
-        // Prefer windows on the active Space/Stage Manager set when available.
+        // Only operate on windows residing on the active Space; never secretly minimize windows on other Spaces.
         let activeSpaceVisible = visibleWindows.filter { $0.isOnActiveScreenSpace }
-        let candidateWindows = activeSpaceVisible.isEmpty ? visibleWindows : activeSpaceVisible
+        if activeSpaceVisible.isEmpty {
+            let minimized = classified.filter { $0.isMinimized }
+            if !minimized.isEmpty {
+                var restoredCount = 0
+                for winInfo in minimized.reversed() {
+                    if AXUIElementSetAttributeValue(winInfo.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                        restoredCount += 1
+                    }
+                }
+                if restoredCount > 0 {
+                    Self.activateAppReliably(app, raiseWindow: minimized.first?.element)
+                    HapticFeedbackService.shared.playTap()
+                    return true
+                }
+            }
+            LogService.shared.log(category: "WindowMinimizer", message: "Visible windows for \(appName) are on another Space; passing click to Dock")
+            return false
+        }
+
+        let candidateWindows = activeSpaceVisible
 
         // Skip fullscreen windows cleanly instead of calling app.hide().
         let minimizableTargets = candidateWindows.filter { !$0.isFullScreen }
@@ -70,8 +102,7 @@ final class WindowMinimizer {
 
         var didMinimize = false
         for winInfo in minimizableTargets {
-            if let btn = AXHelper.copyValue(winInfo.element, kAXMinimizeButtonAttribute as String) {
-                let btnElem = btn as! AXUIElement
+            if let btnElem = AXHelper.asElement(AXHelper.copyValue(winInfo.element, kAXMinimizeButtonAttribute as String)) {
                 AXHelper.setTimeout(btnElem, AXHelper.defaultTimeout)
                 if AXUIElementPerformAction(btnElem, kAXPressAction as CFString) == .success {
                     didMinimize = true
@@ -102,6 +133,46 @@ final class WindowMinimizer {
         return true
     }
 
+    /// Returns true only when clicking a frontmost app's Dock icon should trigger DockFlow toggle logic
+    /// (i.e. has visible windows to minimize, or 2+ minimized windows to batch-restore).
+    /// Returns false for a single minimized window so Dock natively unminimizes it without a 15ms re-minimize race.
+    func shouldInterceptFrontmostDockClick(app: NSRunningApplication) -> Bool {
+        guard AXIsProcessTrusted(), !app.isHidden else { return false }
+        let classified = WindowClassifier.classifyWindows(for: app.processIdentifier)
+        guard !classified.isEmpty else { return false }
+        let visibleCount = classified.filter { !$0.isMinimized }.count
+        if visibleCount > 0 {
+            return true
+        }
+        return classified.count > 1
+    }
+
+    /// Checks whether an app has 2+ user windows and all of them are currently minimized.
+    func isAllMinimizedMultiWindow(app: NSRunningApplication) -> Bool {
+        guard AXIsProcessTrusted(), !app.isHidden else { return false }
+        let classified = WindowClassifier.classifyWindows(for: app.processIdentifier)
+        return classified.count > 1 && classified.allSatisfy({ $0.isMinimized })
+    }
+
+    /// Restores any remaining minimized windows after the Dock has natively activated the app and raised its first window.
+    func restoreRemainingMinimizedWindows(for app: NSRunningApplication) {
+        guard AXIsProcessTrusted(), !app.isHidden else { return }
+        let minimized = WindowClassifier.classifyWindows(for: app.processIdentifier).filter { $0.isMinimized }
+        guard !minimized.isEmpty else { return }
+
+        var restoredCount = 0
+        for winInfo in minimized.reversed() {
+            if AXUIElementSetAttributeValue(winInfo.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                restoredCount += 1
+            }
+        }
+        if restoredCount > 0 {
+            Self.activateAppReliably(app, raiseWindow: nil)
+            LogService.shared.log(category: "WindowMinimizer", message: "Restored \(restoredCount) additional minimized windows for \(app.localizedName ?? "Unknown")")
+            HapticFeedbackService.shared.playTap()
+        }
+    }
+
     /// Restores all windows when a multi-window app is clicked while every user window is minimized.
     func restoreAllIfAllMinimizedMultiWindow(app: NSRunningApplication) -> Bool {
         guard AXIsProcessTrusted(), !app.isHidden else { return false }
@@ -112,7 +183,7 @@ final class WindowMinimizer {
         }
 
         var restoredCount = 0
-        for winInfo in classified {
+        for winInfo in classified.reversed() {
             if AXUIElementSetAttributeValue(winInfo.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
                 restoredCount += 1
             }
@@ -121,9 +192,7 @@ final class WindowMinimizer {
         guard restoredCount > 0 else { return false }
 
         let appName = app.localizedName ?? "Unknown"
-        DispatchQueue.main.async {
-            app.activate()
-        }
+        Self.activateAppReliably(app, raiseWindow: classified.first?.element)
         LogService.shared.log(category: "WindowMinimizer", message: "Restored \(restoredCount) minimized windows for \(appName)")
         HapticFeedbackService.shared.playTap()
         return true
@@ -141,18 +210,7 @@ final class WindowMinimizer {
         guard shouldPrompt else { return }
 
         DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.messageText = L10n.permissionRequiredTitle
-            alert.informativeText = L10n.permissionRequiredMessage
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: L10n.openSystemSettings)
-            alert.addButton(withTitle: L10n.later)
-
-            if alert.runModal() == .alertFirstButtonReturn {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
-                }
-            }
+            NotificationCenter.default.post(name: .dockFlowAccessibilityPromptRequested, object: nil)
         }
     }
 }
