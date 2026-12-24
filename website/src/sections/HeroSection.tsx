@@ -65,7 +65,7 @@ export function HeroSection() {
           >
             <Hand size={14} aria-hidden="true" />
             <span>
-              Нажмите на 3D-иконки Dock или сюда, чтобы попробовать
+              Потяните 3D-сцену, чтобы покрутить, или нажмите на иконку Dock
             </span>
           </button>
         </div>

@@ -560,9 +560,9 @@ button {
 
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 600px) 1fr;
+  grid-template-columns: minmax(0, 500px) minmax(0, 1fr);
   align-items: center;
-  gap: 36px;
+  gap: 44px;
 }
 
 .hero-copy {
@@ -641,7 +641,9 @@ button {
 }
 
 .hero-stage-spacer {
-  min-height: 440px;
+  min-height: 540px;
+  width: 100%;
+  touch-action: pan-y;
 }
 
 /* ==========================================================================
@@ -649,9 +651,9 @@ button {
    ========================================================================== */
 .split-stage {
   display: grid;
-  grid-template-columns: minmax(0, 485px) 1fr;
+  grid-template-columns: minmax(0, 460px) minmax(0, 1fr);
   align-items: center;
-  gap: 40px;
+  gap: 44px;
 }
 
 .stage-panel {
@@ -740,13 +742,14 @@ button {
 }
 
 .stage-viewport-slot {
-  min-height: 580px;
+  min-height: 540px;
+  width: 100%;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   align-items: center;
-  padding-bottom: 0;
-  transform: translateY(36px);
+  padding-bottom: 10px;
+  touch-action: pan-y;
 }
 
 .dock-hotspot-pill {
@@ -921,9 +924,9 @@ button {
 
 .interface-layout {
   display: grid;
-  grid-template-columns: minmax(0, 490px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 460px) minmax(0, 1fr);
   align-items: center;
-  gap: 56px;
+  gap: 48px;
 }
 
 .interface-tabs {
@@ -1456,7 +1459,14 @@ button {
 }
 
 .features-intro {
-  margin-bottom: 36px;
+  max-width: 720px;
+  margin: 0 auto 40px;
+  text-align: center;
+}
+
+.features-intro .section-desc {
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .feature-band {
@@ -1877,7 +1887,7 @@ button {
 
 .download-layout {
   display: grid;
-  grid-template-columns: minmax(0, 620px) 1fr;
+  grid-template-columns: minmax(0, 520px) minmax(0, 1fr);
   align-items: center;
   gap: 44px;
 }
@@ -1986,13 +1996,15 @@ button {
 }
 
 .download-sculpture-slot {
-  min-height: 520px;
+  min-height: 540px;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
   padding-bottom: 12px;
   pointer-events: none;
+  touch-action: pan-y;
 }
 
 .monolith-inspect-pill {
@@ -2043,11 +2055,11 @@ button {
   }
 
   .hero-grid {
-    grid-template-columns: minmax(0, 640px) 1fr;
+    grid-template-columns: minmax(0, 540px) minmax(0, 1fr);
   }
 
   .split-stage {
-    grid-template-columns: minmax(0, 520px) 1fr;
+    grid-template-columns: minmax(0, 490px) minmax(0, 1fr);
   }
 }
 
@@ -2110,8 +2122,8 @@ button {
   }
 
   .hero-grid {
-    grid-template-columns: minmax(0, 520px) 1fr;
-    gap: 24px;
+    grid-template-columns: minmax(0, 450px) minmax(0, 1fr);
+    gap: 28px;
   }
 
   .hero-actions .btn {
@@ -2120,8 +2132,8 @@ button {
   }
 
   .split-stage {
-    grid-template-columns: minmax(0, 440px) 1fr;
-    gap: 24px;
+    grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+    gap: 28px;
   }
 
   .interface-layout {
@@ -2130,7 +2142,7 @@ button {
   }
 
   .download-layout {
-    grid-template-columns: minmax(0, 540px) 1fr;
+    grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
     gap: 32px;
   }
 }
@@ -2161,9 +2173,13 @@ button {
     flex-wrap: wrap;
   }
 
-  .stage-viewport-slot {
+  .hero-stage-spacer,
+  .stage-viewport-slot,
+  .download-sculpture-slot {
+    order: -1;
     transform: none;
-    min-height: 240px;
+    min-height: clamp(260px, 34svh, 360px);
+    width: 100%;
   }
 
   .hero-grid,
@@ -2177,11 +2193,6 @@ button {
     max-width: 680px;
     margin-left: auto;
     margin-right: auto;
-  }
-
-  .hero-stage-spacer,
-  .download-sculpture-slot {
-    min-height: 260px;
   }
 
   .middle-click-pills,
@@ -2279,13 +2290,13 @@ button {
 
   .hero-stage-spacer {
     order: -1;
-    min-height: clamp(150px, 25svh, 236px);
+    min-height: clamp(205px, 30svh, 275px);
   }
 
   .stage-viewport-slot,
   .download-sculpture-slot {
     order: -1;
-    min-height: clamp(185px, 29svh, 268px);
+    min-height: clamp(215px, 32svh, 290px);
     padding-bottom: 4px;
     transform: none;
   }

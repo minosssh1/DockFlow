@@ -306,13 +306,29 @@ export class DockFlowStage {
     focusShiftX: 0,
     dragRotX: 0,
     dragRotY: 0,
-    camX: -2.65,
-    camY: 0.76,
-    camZ: 9.45,
-    lookX: -1.66,
+    stageDragX: 0,
+    stageDragY: 0,
+    viewOffsetX: 0,
+    viewOffsetY: 0,
+    camX: 0.0,
+    camY: 0.52,
+    camZ: 12.6,
+    lookX: 0.0,
     lookY: -0.05,
     lookZ: 0.0,
   };
+
+  private targetStageDragX = 0;
+  private targetStageDragY = 0;
+  private draggingStage = false;
+  private pointerDownOnStage = false;
+  private pointerMovedDuringDrag = false;
+  private slotElements: Partial<Record<0 | 1 | 2 | 5, HTMLElement | null>> = {};
+  private lastStackedSlotSec: number = -1;
+  private lastAppliedOffsetX = 99999;
+  private lastAppliedOffsetY = 99999;
+  private lastAppliedViewW = 0;
+  private lastAppliedViewH = 0;
 
   private lastPulseSeen = 0;
   private lastBounceSeq = 0;
@@ -370,14 +386,88 @@ export class DockFlowStage {
     return Math.min(rawDpr, maxDpr);
   }
 
+  private getSlotEl(sec: 0 | 1 | 2 | 5): HTMLElement | null {
+    const cached = this.slotElements[sec];
+    if (cached && cached.isConnected) return cached;
+    const selector =
+      sec === 0
+        ? '#hero .hero-stage-spacer'
+        : sec === 1
+          ? '#genie .stage-viewport-slot'
+          : sec === 2
+            ? '#smart-close .stage-viewport-slot'
+            : '#download .download-sculpture-slot';
+    const el = document.querySelector<HTMLElement>(selector);
+    this.slotElements[sec] = el;
+    return el;
+  }
+
+  private isStackedLayout(w: number, h: number): boolean {
+    const aspect = w / Math.max(1, h);
+    if (h <= 540 && aspect >= 1.15) return false; // landscape phone stays 2-column
+    return w <= 1024 || aspect < 1.05;
+  }
+
+  private getActiveSlotRect(): {
+    sec: 0 | 1 | 2 | 5;
+    rect: DOMRect;
+    visiblePx: number;
+    stacked: boolean;
+  } | null {
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    const stacked = this.isStackedLayout(w, h);
+    const candidates: Array<0 | 1 | 2 | 5> = [0, 1, 2, 5];
+
+    if (stacked) {
+      let best: { sec: 0 | 1 | 2 | 5; rect: DOMRect; visiblePx: number; stacked: boolean } | null =
+        null;
+      for (const s of candidates) {
+        const el = this.getSlotEl(s);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        const visTop = Math.max(0, r.top);
+        const visBot = Math.min(h, r.bottom);
+        const visiblePx = Math.max(0, visBot - visTop);
+        if (!best || visiblePx > best.visiblePx) {
+          best = { sec: s, rect: r, visiblePx, stacked: true };
+        }
+      }
+      return best;
+    }
+
+    const s = this.cur.section;
+    const targetSec: 0 | 1 | 2 | 5 =
+      s < 0.55 ? 0 : s < 1.55 ? 1 : s < 3.4 ? 2 : 5;
+    const el = this.getSlotEl(targetSec);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const visiblePx = Math.max(0, Math.min(h, r.bottom) - Math.max(0, r.top));
+    return { sec: targetSec, rect: r, visiblePx, stacked: false };
+  }
+
+  private applyCameraViewOffset(w: number, h: number, ox: number, oy: number): void {
+    if (
+      Math.abs(ox - this.lastAppliedOffsetX) < 0.25 &&
+      Math.abs(oy - this.lastAppliedOffsetY) < 0.25 &&
+      w === this.lastAppliedViewW &&
+      h === this.lastAppliedViewH
+    ) {
+      return;
+    }
+    this.lastAppliedOffsetX = ox;
+    this.lastAppliedOffsetY = oy;
+    this.lastAppliedViewW = w;
+    this.lastAppliedViewH = h;
+    this.camera.setViewOffset(w, h, ox, oy, w, h);
+  }
+
   private computeAdaptiveFov(aspect: number): number {
-    if (aspect < 0.65) return 50; // Mobile portrait phones (9:16 – 9:20)
-    if (aspect < 0.85) return 46; // Tall portrait tablets / phablets
-    if (aspect < 1.05) return 42; // Square / portrait monitors
+    if (aspect < 0.65) return 44; // Mobile portrait phones
+    if (aspect < 0.85) return 40; // Tall portrait tablets / phablets
+    if (aspect < 1.05) return 38; // Square / portrait monitors
     if (window.innerHeight <= 540 && aspect >= 1.15) return 36; // Landscape phones
-    if (aspect < 1.38) return lerp(41, 35, (aspect - 1.05) / 0.33); // 4:3 / narrow split window
-    if (aspect > 2.05) return 32; // Ultrawide 21:9 / 32:9
-    return 34; // Standard 16:9 & 16:10 displays
+    return 34; // Standard 16:9, 16:10, Ultrawide displays
   }
 
   private initRenderer(): void {
@@ -417,6 +507,14 @@ export class DockFlowStage {
     this.cur.lookX = initialPose.lookX;
     this.cur.lookY = initialPose.lookY;
     this.cur.lookZ = initialPose.lookZ;
+    this.cur.viewOffsetX = initialPose.viewOffsetX;
+    this.cur.viewOffsetY = initialPose.viewOffsetY;
+    this.applyCameraViewOffset(
+      window.innerWidth,
+      Math.max(1, window.innerHeight),
+      this.cur.viewOffsetX,
+      this.cur.viewOffsetY
+    );
     this.camera.position.set(this.cur.camX, this.cur.camY, this.cur.camZ);
     this.camera.lookAt(this.cur.lookX, this.cur.lookY, this.cur.lookZ);
     this.scene.add(this.worldRoot);
@@ -749,20 +847,49 @@ export class DockFlowStage {
     this.pointerNDC.set(nx, -ny);
 
     if (this.draggingMonolith) {
-      const dx = (e.clientX - this.dragStartX) / Math.max(240, w * 0.36);
-      const dy = (e.clientY - this.dragStartY) / Math.max(240, h * 0.36);
+      const dx = (e.clientX - this.dragStartX) / Math.max(200, w * 0.32);
+      const dy = (e.clientY - this.dragStartY) / Math.max(200, h * 0.32);
+      if (Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY) > 5) {
+        this.pointerMovedDuringDrag = true;
+      }
       stageBridge.update({
-        monolithDragY: clamp(this.dragBaseY + dx * 1.1, -0.95, 0.95),
-        monolithDragX: clamp(this.dragBaseX + dy * 0.68, -0.55, 0.55),
+        monolithDragY: clamp(this.dragBaseY + dx * 1.25, -1.1, 1.1),
+        monolithDragX: clamp(this.dragBaseX + dy * 0.72, -0.62, 0.62),
         pointerX: nx,
         pointerY: ny,
       });
       return;
     }
 
+    if (this.pointerDownOnStage) {
+      const dist = Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY);
+      if (dist > 5) {
+        this.draggingStage = true;
+        this.pointerMovedDuringDrag = true;
+        document.body.style.cursor = 'grabbing';
+      }
+      if (this.draggingStage) {
+        const dx = (e.clientX - this.dragStartX) / Math.max(220, w * 0.36);
+        const dy = (e.clientY - this.dragStartY) / Math.max(220, h * 0.36);
+        this.targetStageDragY = clamp(this.dragBaseY + dx * 0.78, -0.52, 0.52);
+        this.targetStageDragX = clamp(this.dragBaseX + dy * 0.38, -0.26, 0.26);
+        this.wake();
+        return;
+      }
+    }
+
     if (e.pointerType === 'touch') return;
 
     stageBridge.update({ pointerX: nx, pointerY: ny });
+
+    const activeSlot = this.getActiveSlotRect();
+    const inActiveSlot =
+      activeSlot !== null &&
+      activeSlot.visiblePx > 40 &&
+      e.clientX >= activeSlot.rect.left - 12 &&
+      e.clientX <= activeSlot.rect.right + 12 &&
+      e.clientY >= activeSlot.rect.top - 12 &&
+      e.clientY <= activeSlot.rect.bottom + 12;
 
     if (
       this.cur.section < 2.65 &&
@@ -775,27 +902,41 @@ export class DockFlowStage {
 
       if (hitIdx !== this.hoveredIconIdx) {
         this.hoveredIconIdx = hitIdx;
-        document.body.style.cursor = hitIdx >= 0 ? 'pointer' : '';
+        document.body.style.cursor = hitIdx >= 0 ? 'pointer' : inActiveSlot ? 'grab' : '';
         this.emitDockTooltip(hitIdx);
         this.wake();
       } else if (hitIdx >= 0) {
         this.emitDockTooltip(hitIdx);
+      } else {
+        document.body.style.cursor = inActiveSlot ? 'grab' : '';
       }
-    } else if (this.hoveredIconIdx !== -1) {
-      this.hoveredIconIdx = -1;
-      document.body.style.cursor = '';
-      stageBridge.update({ hoveredDock: null }, true);
-      this.wake();
+    } else {
+      if (this.hoveredIconIdx !== -1) {
+        this.hoveredIconIdx = -1;
+        stageBridge.update({ hoveredDock: null }, true);
+        this.wake();
+      }
+      document.body.style.cursor =
+        inActiveSlot && !isInteractiveDOMTarget(e.target) ? 'grab' : '';
     }
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
     if (isInteractiveDOMTarget(e.target)) return;
-    const isMobilePortrait = window.innerWidth <= 768 && window.innerWidth < window.innerHeight;
-    const inMonolithZone = isMobilePortrait
-      ? e.clientY < window.innerHeight * 0.52
-      : e.clientX > window.innerWidth * 0.44;
-    if (this.cur.section > 4.30 && inMonolithZone) {
+    this.pointerMovedDuringDrag = false;
+    const activeSlot = this.getActiveSlotRect();
+    if (!activeSlot || activeSlot.visiblePx <= 40) return;
+
+    const r = activeSlot.rect;
+    const pad = 28;
+    const insideSlot =
+      e.clientX >= r.left - pad &&
+      e.clientX <= r.right + pad &&
+      e.clientY >= r.top - pad &&
+      e.clientY <= r.bottom + pad;
+    if (!insideSlot) return;
+
+    if (activeSlot.sec === 5 || this.cur.section > 4.2) {
       this.draggingMonolith = true;
       this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
@@ -803,6 +944,12 @@ export class DockFlowStage {
       this.dragBaseX = stageBridge.state.monolithDragX;
       document.body.style.cursor = 'grabbing';
       stageBridge.update({ monolithDragging: true }, true);
+    } else if (this.cur.section < 2.8 || activeSlot.stacked) {
+      this.pointerDownOnStage = true;
+      this.dragStartX = e.clientX;
+      this.dragStartY = e.clientY;
+      this.dragBaseY = this.cur.stageDragY;
+      this.dragBaseX = this.cur.stageDragX;
     }
   };
 
@@ -815,11 +962,26 @@ export class DockFlowStage {
         true
       );
     }
+    if (this.pointerDownOnStage || this.draggingStage) {
+      this.pointerDownOnStage = false;
+      this.draggingStage = false;
+      this.targetStageDragX = 0;
+      this.targetStageDragY = 0;
+      document.body.style.cursor = '';
+      this.wake();
+    }
   };
 
   private handleStageClick = (e: MouseEvent): void => {
+    if (this.pointerMovedDuringDrag) {
+      this.pointerMovedDuringDrag = false;
+      return;
+    }
     if (isInteractiveDOMTarget(e.target)) return;
-    if (this.cur.section >= 2.65 || this.iconHitMeshes.length === 0) return;
+    const activeSlot = this.getActiveSlotRect();
+    if (activeSlot?.stacked && activeSlot.sec === 5) return;
+    if (!activeSlot?.stacked && this.cur.section >= 2.65) return;
+    if (this.iconHitMeshes.length === 0) return;
 
     let idx = this.hoveredIconIdx;
     if (idx < 0) {
@@ -907,6 +1069,8 @@ export class DockFlowStage {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = aspect;
     this.camera.fov = this.computeAdaptiveFov(aspect);
+    this.lastAppliedViewW = 0;
+    this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     this.wake();
   };
@@ -948,76 +1112,73 @@ export class DockFlowStage {
   }
 
   private getTargetPose(sec: number) {
-    const poses = [
-      { camX: -2.65, camY: 0.72, camZ: 8.95, lookX: -1.66, lookY: -0.06, lookZ: 0.0 },
-      { camX: -2.42, camY: 0.56, camZ: 8.40, lookX: -1.56, lookY: -0.18, lookZ: 0.0 },
-      { camX: -2.18, camY: 0.44, camZ: 8.15, lookX: -1.48, lookY: -0.22, lookZ: 0.0 },
-      { camX: 0.0, camY: 2.0, camZ: 11.2, lookX: 0.0, lookY: 0.5, lookZ: -1.0 },
-      { camX: 0.0, camY: 2.0, camZ: 11.2, lookX: 0.0, lookY: 0.5, lookZ: -1.0 },
-      { camX: -1.65, camY: 0.16, camZ: 7.55, lookX: -1.18, lookY: -0.02, lookZ: 0.15 },
-    ];
-    const clamped = clamp(sec, 0, poses.length - 1);
-    const i0 = Math.floor(clamped);
-    const i1 = Math.min(poses.length - 1, i0 + 1);
-    const t = smoothstep(0, 1, clamped - i0);
-    const p0 = poses[i0];
-    const p1 = poses[i1];
-
-    let camX = lerp(p0.camX, p1.camX, t);
-    let camY = lerp(p0.camY, p1.camY, t);
-    let camZ = lerp(p0.camZ, p1.camZ, t);
-    let lookX = lerp(p0.lookX, p1.lookX, t);
-    let lookY = lerp(p0.lookY, p1.lookY, t);
-    const lookZ = lerp(p0.lookZ, p1.lookZ, t);
-
-    // Multi-monitor & Mobile auto-framing compensation (Phones, Landscape Phones, Tablets, Desktop, Ultrawide)
-    const w = window.innerWidth;
+    const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
-    const aspect = w / h;
+    const halfTanV = Math.tan((this.camera.fov * Math.PI) / 360);
+    const activeSlot = this.getActiveSlotRect();
+    const stacked = activeSlot ? activeSlot.stacked : this.isStackedLayout(w, h);
 
-    if (h <= 540 && aspect >= 1.15) {
-      // Landscape phones (e.g. 844x390, 667x375): compact 2-column split with 3D cleanly on the right
-      camX *= 0.90;
-      lookX *= 0.90;
-      camZ += 1.05;
-      lookY -= 0.04;
-    } else if (w <= 768 && aspect < 1.0) {
-      // Portrait mobile phones (320px–768px): frame 3D scene inside the dedicated upper showcase window
-      const halfTanV = Math.tan((this.camera.fov * Math.PI) / 360);
-      const safeAspect = Math.max(0.38, aspect);
-      const dockZ = clamp(3.15 / (halfTanV * safeAspect), 10.0, 16.5);
-      const iconZ = clamp(1.85 / (halfTanV * safeAspect), 7.2, 10.6);
-      const iconMix = smoothstep(4.0, 4.7, clamped);
-      const targetZ = lerp(dockZ, iconZ, iconMix);
+    // Determine effective visual section (0=Hero, 1=Genie, 2=SmartClose, 5=Download)
+    const effectiveSec = stacked && activeSlot ? activeSlot.sec : clamp(sec, 0, 5);
+    const isHero = effectiveSec < 0.65;
+    const isDownload = effectiveSec > 3.9;
 
-      camX = 0.0;
-      lookX = 0.0;
-      camZ = targetZ;
-      // Lower lookY so the 3D subject projects cleanly into the unobstructed top ~34% showcase band
-      const halfVisH = targetZ * halfTanV;
-      const subjectCenterY = lerp(-0.18, 0.02, iconMix);
-      lookY = subjectCenterY - halfVisH * 0.48;
-      camY = lookY + lerp(0.55, 0.2, iconMix);
-    } else if (w <= 1024 || aspect < 1.05) {
-      // Portrait monitors & tablets (769px–1024px or vertical desktop displays)
-      camX *= 0.15;
-      lookX = 0.0;
-      lookY -= 0.15;
-      camZ += aspect < 0.8 ? 3.4 : 2.1;
-    } else if (aspect < 1.38) {
-      // Narrow / 4:3 / Split-screen desktop: widen clearance & reduce horizontal shift slightly
-      const narrowT = clamp((1.38 - aspect) / 0.33, 0, 1);
-      camZ += narrowT * 1.45;
-      lookX *= 1 - narrowT * 0.14;
-    } else if (aspect > 1.95) {
-      // Ultrawide 21:9 / 32:9 monitors: keep balanced editorial offset beside left card
-      const uwT = clamp((aspect - 1.95) / 0.9, 0, 1);
-      lookX *= 1 + uwT * 0.16;
-      camX *= 1 + uwT * 0.10;
-      camZ += uwT * 0.35;
+    // Exact world-space subject bounds so 100% of every 3D figure stays centered inside its DOM slot
+    const subjectW = isDownload ? 2.55 : isHero ? 6.55 : 5.75;
+    const subjectH = isDownload ? 2.55 : isHero ? 3.85 : 3.55;
+    const lookX = isDownload ? 0.12 : isHero ? 0.10 : 0.0;
+    const lookY = isDownload ? 0.02 : isHero ? 0.16 : -0.06;
+    const lookZ = isDownload ? 0.15 : 0.0;
+    const camY = lookY + (isDownload ? 0.18 : 0.56);
+
+    // Compute exact pixel center & available box of the open 3D DOM slot
+    let slotW = stacked ? w - 28 : w * 0.48;
+    let slotH = stacked ? Math.max(190, h * 0.30) : Math.max(300, h - 160);
+    let slotCenterX = stacked ? w * 0.5 : w * 0.72;
+    let slotCenterY = stacked ? h * 0.24 : h * 0.50;
+
+    if (activeSlot && activeSlot.rect.width > 40) {
+      const r = activeSlot.rect;
+      if (stacked) {
+        const pillReserve = activeSlot.sec === 0 ? 6 : 52;
+        slotW = Math.max(180, r.width);
+        slotH = Math.max(145, r.height - pillReserve);
+        slotCenterX = r.left + r.width * 0.5;
+        slotCenterY = r.top + slotH * 0.5;
+      } else {
+        const topPad = h <= 540 ? 52 : 84;
+        const bottomPad =
+          activeSlot.sec === 0 ? (h <= 540 ? 14 : 28) : h <= 540 ? 50 : 76;
+        slotW = Math.max(240, r.width);
+        slotH = Math.max(200, h - topPad - bottomPad);
+        slotCenterX = r.left + r.width * 0.5;
+        slotCenterY = topPad + slotH * 0.5;
+      }
     }
 
-    return { camX, camY, camZ, lookX, lookY, lookZ };
+    const fillW = stacked ? 0.90 : 0.88;
+    const fillH = stacked ? 0.86 : 0.82;
+    const zForW = (subjectW * h) / (2 * halfTanV * Math.max(160, slotW * fillW));
+    const zForH = (subjectH * h) / (2 * halfTanV * Math.max(135, slotH * fillH));
+    const camZ = clamp(Math.max(zForW, zForH), 5.8, 26.0);
+
+    // Exact pixel offset for PerspectiveCamera.setViewOffset so subject centers on (slotCenterX, slotCenterY)
+    const viewOffsetX = w * 0.5 - slotCenterX;
+    const viewOffsetY = h * 0.5 - slotCenterY;
+
+    return {
+      camX: lookX,
+      camY,
+      camZ,
+      lookX,
+      lookY,
+      lookZ,
+      viewOffsetX,
+      viewOffsetY,
+      stacked,
+      activeSlotSec: activeSlot?.sec ?? -1,
+      slotVisiblePx: activeSlot?.visiblePx ?? 0,
+    };
   }
 
   private tick = (now: number): void => {
@@ -1087,6 +1248,8 @@ export class DockFlowStage {
     this.cur.focusShiftX = track(this.cur.focusShiftX, focusTargetX, damp);
     this.cur.dragRotX = track(this.cur.dragRotX, st.monolithDragX, fastDamp);
     this.cur.dragRotY = track(this.cur.dragRotY, st.monolithDragY, fastDamp);
+    this.cur.stageDragX = track(this.cur.stageDragX, this.targetStageDragX, fastDamp);
+    this.cur.stageDragY = track(this.cur.stageDragY, this.targetStageDragY, fastDamp);
 
     if (this.cur.hapticPulse > 0.001) {
       this.cur.hapticPulse *= Math.exp(-3.8 * dt);
@@ -1095,16 +1258,45 @@ export class DockFlowStage {
     }
 
     const pose = this.getTargetPose(this.cur.section);
-    const introCamZ = (1 - introEase) * 1.15;
-    const introCamY = (1 - introEase) * 0.24;
+    const introCamZ = (1 - introEase) * 1.05;
+    const introCamY = (1 - introEase) * 0.20;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
 
-    this.cur.camX = track(this.cur.camX, pose.camX + this.cur.pointerX * 0.24, damp);
-    this.cur.camY = track(this.cur.camY, pose.camY - this.cur.pointerY * 0.12 + introCamY, damp);
-    this.cur.camZ = track(this.cur.camZ, pose.camZ + introCamZ, damp);
-    this.cur.lookX = track(this.cur.lookX, pose.lookX, damp);
-    this.cur.lookY = track(this.cur.lookY, pose.lookY, damp);
-    this.cur.lookZ = track(this.cur.lookZ, pose.lookZ, damp);
+    const slotSwitchedOnStacked =
+      pose.stacked && pose.activeSlotSec !== this.lastStackedSlotSec;
+    if (pose.stacked) {
+      this.lastStackedSlotSec = pose.activeSlotSec;
+    }
 
+    if (slotSwitchedOnStacked) {
+      this.cur.camX = pose.camX;
+      this.cur.camY = pose.camY;
+      this.cur.camZ = pose.camZ;
+      this.cur.lookX = pose.lookX;
+      this.cur.lookY = pose.lookY;
+      this.cur.lookZ = pose.lookZ;
+      this.cur.viewOffsetX = pose.viewOffsetX;
+      this.cur.viewOffsetY = pose.viewOffsetY;
+    } else {
+      const camDamp = pose.stacked ? Math.min(1, fastDamp * 1.5) : damp;
+      this.cur.camX = track(this.cur.camX, pose.camX + this.cur.pointerX * 0.16, camDamp);
+      this.cur.camY = track(this.cur.camY, pose.camY - this.cur.pointerY * 0.10 + introCamY, camDamp);
+      this.cur.camZ = track(this.cur.camZ, pose.camZ + introCamZ, camDamp);
+      this.cur.lookX = track(this.cur.lookX, pose.lookX, camDamp);
+      this.cur.lookY = track(this.cur.lookY, pose.lookY, camDamp);
+      this.cur.lookZ = track(this.cur.lookZ, pose.lookZ, camDamp);
+      // On stacked/mobile scroll, track the exact scrolling DOM slot 1:1 so 3D never slides behind cards!
+      if (pose.stacked) {
+        this.cur.viewOffsetX = pose.viewOffsetX;
+        this.cur.viewOffsetY = pose.viewOffsetY;
+      } else {
+        this.cur.viewOffsetX = track(this.cur.viewOffsetX, pose.viewOffsetX, fastDamp);
+        this.cur.viewOffsetY = track(this.cur.viewOffsetY, pose.viewOffsetY, fastDamp);
+      }
+    }
+
+    this.applyCameraViewOffset(w, h, this.cur.viewOffsetX, this.cur.viewOffsetY);
     this.camera.position.set(this.cur.camX, this.cur.camY, this.cur.camZ);
     this.camera.lookAt(this.cur.lookX, this.cur.lookY, this.cur.lookZ);
 
@@ -1112,17 +1304,47 @@ export class DockFlowStage {
 
     const s = this.cur.section;
     const heroManualGenie = st.genieManualTarget !== null && s < 0.65 ? 1 : 0;
-    const genieBlend = Math.max(
+    let genieBlend = Math.max(
       heroManualGenie,
       smoothstep(0.42, 0.78, s) * (1 - smoothstep(1.38, 1.76, s))
     );
-    const smartBlend =
+    let smartBlend =
       smoothstep(1.52, 1.92, s) * (1 - smoothstep(2.40, 2.82, s));
-    const stageExit = smoothstep(2.48, 2.95, s);
-    const downloadBlend = smoothstep(4.32, 4.78, s);
+    let stageExit = smoothstep(2.48, 2.95, s);
+    let downloadBlend = smoothstep(4.32, 4.78, s);
 
-    this.worldRoot.rotation.y = this.cur.pointerX * 0.042;
-    this.worldRoot.rotation.x = this.cur.pointerY * 0.020;
+    if (pose.stacked) {
+      const hasVisibleSlot = pose.slotVisiblePx > 12;
+      if (!hasVisibleSlot) {
+        stageExit = 1;
+        genieBlend = 0;
+        smartBlend = 0;
+        downloadBlend = 0;
+      } else if (pose.activeSlotSec === 0) {
+        stageExit = 0;
+        genieBlend = heroManualGenie;
+        smartBlend = 0;
+        downloadBlend = 0;
+      } else if (pose.activeSlotSec === 1) {
+        stageExit = 0;
+        genieBlend = 1;
+        smartBlend = 0;
+        downloadBlend = 0;
+      } else if (pose.activeSlotSec === 2) {
+        stageExit = 0;
+        genieBlend = 0;
+        smartBlend = 1;
+        downloadBlend = 0;
+      } else if (pose.activeSlotSec === 5) {
+        stageExit = 1;
+        genieBlend = 0;
+        smartBlend = 0;
+        downloadBlend = 1;
+      }
+    }
+
+    this.worldRoot.rotation.y = this.cur.pointerX * 0.042 + this.cur.stageDragY;
+    this.worldRoot.rotation.x = this.cur.pointerY * 0.020 + this.cur.stageDragX;
 
     if (this.stageGroup) {
       this.stageGroup.visible = stageExit < 0.99;
