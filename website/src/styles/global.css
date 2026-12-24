@@ -2290,13 +2290,13 @@ button {
 
   .hero-stage-spacer {
     order: -1;
-    min-height: clamp(205px, 30svh, 275px);
+    min-height: clamp(228px, 33svh, 305px);
   }
 
   .stage-viewport-slot,
   .download-sculpture-slot {
     order: -1;
-    min-height: clamp(215px, 32svh, 290px);
+    min-height: clamp(238px, 35svh, 320px);
     padding-bottom: 4px;
     transform: none;
   }
