@@ -66,9 +66,15 @@ export function App() {
       });
     };
 
-    const destroySmoothScroll = initSmoothScroll(computeScrollSection);
+    const destroySmoothScroll = initSmoothScroll(() => {
+      computeScrollSection();
+      stageBridge.renderSync?.();
+    });
     computeScrollSection();
-    window.addEventListener('scroll', computeScrollSection, { passive: true });
+    const onNativeScrollSync = () => {
+      computeScrollSection();
+    };
+    window.addEventListener('scroll', onNativeScrollSync, { passive: true });
     window.addEventListener('resize', computeScrollSection, { passive: true });
 
     const ctx = gsap.context(() => {
@@ -102,7 +108,7 @@ export function App() {
 
     return () => {
       destroySmoothScroll();
-      window.removeEventListener('scroll', computeScrollSection);
+      window.removeEventListener('scroll', onNativeScrollSync);
       window.removeEventListener('resize', computeScrollSection);
       ctx.revert();
     };

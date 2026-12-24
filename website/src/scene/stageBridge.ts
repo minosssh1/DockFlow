@@ -56,6 +56,8 @@ class StageBridge {
 
   private listeners = new Set<StageListener>();
   private uiListeners = new Set<StageListener>();
+  /** Optional synchronous render hook so smoothScroll and WebGL render in the exact same RAF frame */
+  public renderSync: (() => void) | null = null;
 
   public subscribe(fn: StageListener): () => void {
     this.listeners.add(fn);
