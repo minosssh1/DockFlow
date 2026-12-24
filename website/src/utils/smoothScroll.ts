@@ -1,11 +1,12 @@
 /**
- * Responsive, zero-idle-cost smooth scroll controller tuned for macOS trackpads & mouse wheels.
- * - Fixes async `scroll` event race so programmatic frames never reset `targetY`.
- * - Preserves full responsive travel on MacBook trackpads while gently smoothing discrete mouse wheels.
- * - Sleeps its requestAnimationFrame loop immediately once settled (0% idle CPU).
+ * High-refresh-rate (60 / 120 / 144 / 165 / 240+ Hz) sub-pixel smooth scroll controller.
+ * - Sub-pixel floating-point updates prevent stair-stepping at 144–240Hz.
+ * - Preserves full responsive travel on MacBook trackpads while gently smoothing notched mouse wheels.
+ * - Invokes optional per-frame `onScrollFrame` callback inside the exact same RAF tick for zero-lag 3D sync.
+ * - Sleeps RAF immediately once settled (0% idle CPU).
  */
 
-export function initSmoothScroll(): () => void {
+export function initSmoothScroll(onScrollFrame?: () => void): () => void {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduced) {
     return () => {};
@@ -17,33 +18,36 @@ export function initSmoothScroll(): () => void {
   let lastProgrammaticAt = 0;
   let rafId: number | null = null;
   let lastTime = 0;
-  let dampSpeed = 9.5;
+  let dampSpeed = 10.0;
 
   const getMaxScroll = () =>
     Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
 
   const clampTarget = (y: number) => Math.max(0, Math.min(getMaxScroll(), y));
 
+  const applyScroll = (y: number) => {
+    lastAppliedY = y;
+    lastProgrammaticAt = performance.now();
+    window.scrollTo(0, y);
+    onScrollFrame?.();
+  };
+
   const tick = (now: number) => {
     rafId = null;
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    // Sub-millisecond floor (0.5ms) cleanly supports 144Hz, 165Hz, 240Hz, and 360Hz displays
+    const dt = Math.min(0.05, Math.max(0.0005, (now - lastTime) / 1000));
     lastTime = now;
 
     const diff = targetY - currentY;
-    if (Math.abs(diff) < 0.5) {
+    if (Math.abs(diff) < 0.2) {
       currentY = targetY;
-      lastAppliedY = Math.round(currentY);
-      lastProgrammaticAt = performance.now();
-      window.scrollTo(0, lastAppliedY);
+      applyScroll(Math.round(currentY));
       return;
     }
 
     const factor = 1 - Math.exp(-dampSpeed * dt);
     currentY += diff * factor;
-
-    lastAppliedY = Math.round(currentY);
-    lastProgrammaticAt = performance.now();
-    window.scrollTo(0, lastAppliedY);
+    applyScroll(currentY);
 
     rafId = requestAnimationFrame(tick);
   };
@@ -56,16 +60,13 @@ export function initSmoothScroll(): () => void {
   };
 
   const onWheel = (e: WheelEvent) => {
-    // Allow native pinch-zoom
     if (e.ctrlKey || e.metaKey) return;
 
     let delta = e.deltaY;
     if (e.deltaMode === 1) delta *= 36;
     else if (e.deltaMode === 2) delta *= window.innerHeight * 0.85;
 
-    // Detect trackpad (small/continuous deltas) vs notched mouse wheel (large discrete jumps)
     const isTrackpad = e.deltaMode === 0 && Math.abs(delta) < 48;
-
     e.preventDefault();
 
     if (rafId === null) {
@@ -74,23 +75,20 @@ export function initSmoothScroll(): () => void {
     }
 
     if (isTrackpad) {
-      // Full natural trackpad travel with calm, silky smoothing
-      dampSpeed = 10.5;
+      dampSpeed = 11.2;
       targetY = clampTarget(targetY + delta * 1.15);
     } else {
-      // Smoothly cap discrete mouse-wheel notches so fast spins never jump abruptly
-      dampSpeed = 7.2;
-      const capped = Math.max(-150, Math.min(150, delta));
+      dampSpeed = 7.4;
+      const capped = Math.max(-155, Math.min(155, delta));
       targetY = clampTarget(targetY + capped);
     }
 
     startLoop();
   };
 
-  // Sync only when scroll came from outside our RAF loop (scrollbar drag, keyboard Home/End/PageDown)
   const onNativeScroll = () => {
     const now = performance.now();
-    if (now - lastProgrammaticAt < 120 && Math.abs(window.scrollY - lastAppliedY) <= 2) {
+    if (now - lastProgrammaticAt < 120 && Math.abs(window.scrollY - lastAppliedY) <= 2.5) {
       return;
     }
     if (rafId !== null) {
@@ -102,7 +100,6 @@ export function initSmoothScroll(): () => void {
     lastAppliedY = currentY;
   };
 
-  // Smooth glide for in-page anchor links
   const onAnchorClick = (e: MouseEvent) => {
     const target = e.target instanceof HTMLElement ? e.target.closest('a[href^="#"]') : null;
     if (!target) return;
@@ -114,7 +111,7 @@ export function initSmoothScroll(): () => void {
     e.preventDefault();
     currentY = window.scrollY;
     const offsetTop = dest.getBoundingClientRect().top + window.scrollY - 76;
-    dampSpeed = 6.2;
+    dampSpeed = 6.4;
     targetY = clampTarget(offsetTop);
     startLoop();
   };

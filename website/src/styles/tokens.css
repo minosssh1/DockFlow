@@ -43,8 +43,8 @@
   --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Layout & macOS corner radii (strictly 14–18px for all cards/squares) */
-  --container-max: 1320px;
+  /* Fluid multi-monitor container & macOS corner radii (14–18px) */
+  --container-max: clamp(1140px, 88vw, 1520px);
   --radius-sm: 14px;
   --radius-md: 16px;
   --radius-lg: 18px;

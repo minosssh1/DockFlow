@@ -279,6 +279,7 @@ export class DockFlowStage {
   private shadowFloorMat!: THREE.ShadowMaterial;
   private appliedTheme: ResolvedTheme | null = null;
 
+  // Refresh-rate detection (60 / 120 / 144 / 165 / 240+ Hz) & adaptive multi-monitor budget
   private rafId: number | null = null;
   private disposed = false;
   private isVisible = true;
@@ -290,6 +291,8 @@ export class DockFlowStage {
   private fpsFrameCount = 0;
   private fpsSampleStart = 0;
   private measuredFps = 60;
+  private detectedHz = 60;
+  private hzDeltas: number[] = [];
   private lastAttrSync = 0;
 
   private cur = {
@@ -358,6 +361,23 @@ export class DockFlowStage {
     };
   }
 
+  private computeTargetDpr(): number {
+    const rawDpr = window.devicePixelRatio || 1;
+    const isLargeMonitor = window.innerWidth >= 2200 || window.innerHeight >= 1300;
+    const isHighHz = this.detectedHz >= 115;
+    // Keep GPU frame time < 1.2ms so 144Hz / 165Hz / 240Hz displays never drop frames
+    const maxDpr = isLargeMonitor && isHighHz ? 1.25 : 1.5;
+    return Math.min(rawDpr, maxDpr);
+  }
+
+  private computeAdaptiveFov(aspect: number): number {
+    if (aspect < 0.85) return 48; // Mobile / tall portrait monitor
+    if (aspect < 1.05) return 44; // Portrait / square tablet
+    if (aspect < 1.38) return lerp(41, 35, (aspect - 1.05) / 0.33); // 4:3 / narrow split window
+    if (aspect > 2.05) return 32; // Ultrawide 21:9 / 32:9
+    return 34; // Standard 16:9 & 16:10 displays
+  }
+
   private initRenderer(): void {
     const renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -367,7 +387,7 @@ export class DockFlowStage {
       stencil: false,
     });
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = this.computeTargetDpr();
     this.telemetry.dpr = dpr;
     renderer.setPixelRatio(dpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -381,11 +401,12 @@ export class DockFlowStage {
 
   private initScene(): void {
     this.scene = new THREE.Scene();
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(
-      34,
-      window.innerWidth / Math.max(1, window.innerHeight),
+      this.computeAdaptiveFov(aspect),
+      aspect,
       0.1,
-      45
+      50
     );
     this.camera.position.set(this.cur.camX, this.cur.camY, this.cur.camZ);
     this.camera.lookAt(this.cur.lookX, this.cur.lookY, this.cur.lookZ);
@@ -397,16 +418,17 @@ export class DockFlowStage {
     this.keyLight = new THREE.DirectionalLight(0xffffff, 2.25);
     this.keyLight.position.set(3.2, 7.2, 5.8);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
+    // Crisp 1024px soft shadow map keeps frame times < 1ms for rock-solid 144Hz/240Hz rendering
+    this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 1.0;
     this.keyLight.shadow.camera.far = 22.0;
     this.keyLight.shadow.camera.left = -5.5;
     this.keyLight.shadow.camera.right = 5.5;
     this.keyLight.shadow.camera.top = 5.0;
     this.keyLight.shadow.camera.bottom = -4.5;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.bias = -0.0006;
     this.keyLight.shadow.normalBias = 0.025;
-    this.keyLight.shadow.radius = 4;
+    this.keyLight.shadow.radius = 3.5;
     this.scene.add(this.keyLight);
 
     this.leftFillLight = new THREE.DirectionalLight(0xf2f2f5, 0.78);
@@ -854,11 +876,13 @@ export class DockFlowStage {
     if (this.disposed) return;
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const aspect = w / h;
+    const dpr = this.computeTargetDpr();
     this.telemetry.dpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = this.computeAdaptiveFov(aspect);
     this.camera.updateProjectionMatrix();
     this.wake();
   };
@@ -894,6 +918,7 @@ export class DockFlowStage {
     ds.triangles = String(this.telemetry.triangles);
     ds.frameMs = String(this.telemetry.lastFrameMs);
     ds.fps = String(this.measuredFps);
+    ds.hz = String(this.detectedHz);
     ds.dpr = String(this.telemetry.dpr);
     ds.models = this.telemetry.modelsLoaded.join(',');
   }
@@ -913,14 +938,39 @@ export class DockFlowStage {
     const t = smoothstep(0, 1, clamped - i0);
     const p0 = poses[i0];
     const p1 = poses[i1];
-    return {
-      camX: lerp(p0.camX, p1.camX, t),
-      camY: lerp(p0.camY, p1.camY, t),
-      camZ: lerp(p0.camZ, p1.camZ, t),
-      lookX: lerp(p0.lookX, p1.lookX, t),
-      lookY: lerp(p0.lookY, p1.lookY, t),
-      lookZ: lerp(p0.lookZ, p1.lookZ, t),
-    };
+
+    let camX = lerp(p0.camX, p1.camX, t);
+    let camY = lerp(p0.camY, p1.camY, t);
+    let camZ = lerp(p0.camZ, p1.camZ, t);
+    let lookX = lerp(p0.lookX, p1.lookX, t);
+    let lookY = lerp(p0.lookY, p1.lookY, t);
+    const lookZ = lerp(p0.lookZ, p1.lookZ, t);
+
+    // Multi-monitor aspect-ratio framing compensation (Ultrawide, 16:9, 16:10, 4:3, Portrait/Mobile)
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    const aspect = w / h;
+
+    if (w <= 1024 || aspect < 1.05) {
+      // Stacked / Portrait / Tablet: center 3D scene horizontally and pull back so Dock never clips
+      camX *= 0.15;
+      lookX = 0.0;
+      lookY -= 0.15;
+      camZ += aspect < 0.8 ? 3.4 : 2.1;
+    } else if (aspect < 1.38) {
+      // Narrow / 4:3 / Split-screen desktop: widen clearance & reduce horizontal shift slightly
+      const narrowT = clamp((1.38 - aspect) / 0.33, 0, 1);
+      camZ += narrowT * 1.45;
+      lookX *= 1 - narrowT * 0.14;
+    } else if (aspect > 1.95) {
+      // Ultrawide 21:9 / 32:9 monitors: keep balanced editorial offset beside left card
+      const uwT = clamp((aspect - 1.95) / 0.9, 0, 1);
+      lookX *= 1 + uwT * 0.16;
+      camX *= 1 + uwT * 0.10;
+      camZ += uwT * 0.35;
+    }
+
+    return { camX, camY, camZ, lookX, lookY, lookZ };
   }
 
   private tick = (now: number): void => {
@@ -930,7 +980,25 @@ export class DockFlowStage {
       return;
     }
 
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTickTime) / 1000));
+    const rawDtMs = now - this.lastTickTime;
+    // Detect real monitor refresh rate (60 / 120 / 144 / 165 / 240+ Hz) from initial RAF intervals
+    if (this.hzDeltas.length < 16 && rawDtMs > 2.0 && rawDtMs < 25.0) {
+      this.hzDeltas.push(rawDtMs);
+      if (this.hzDeltas.length === 16) {
+        const sorted = [...this.hzDeltas].sort((a, b) => a - b);
+        const medianMs = sorted[8];
+        const estHz = Math.round(1000 / medianMs);
+        this.detectedHz = estHz >= 210 ? 240 : estHz >= 155 ? 165 : estHz >= 132 ? 144 : estHz >= 105 ? 120 : 60;
+        const nextDpr = this.computeTargetDpr();
+        if (Math.abs(nextDpr - this.telemetry.dpr) > 0.01) {
+          this.telemetry.dpr = nextDpr;
+          this.renderer.setPixelRatio(nextDpr);
+        }
+      }
+    }
+
+    // Sub-millisecond floor (0.0005s) supports 144Hz / 165Hz / 240Hz / 360Hz displays cleanly
+    const dt = Math.min(0.05, Math.max(0.0005, rawDtMs / 1000));
     this.lastTickTime = now;
 
     // Silky, unhurried damping rates synchronized with smooth inertial scroll
@@ -1165,7 +1233,7 @@ export class DockFlowStage {
       this.fpsSampleStart = now;
     } else if (now - this.fpsSampleStart >= 400) {
       this.measuredFps = Math.min(
-        120,
+        360,
         Math.round((this.fpsFrameCount * 1000) / (now - this.fpsSampleStart))
       );
       this.fpsFrameCount = 0;

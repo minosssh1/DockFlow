@@ -1959,41 +1959,128 @@ button {
 }
 
 /* ==========================================================================
-   RESPONSIVE BREAKPOINTS
+   ADAPTIVE MULTI-MONITOR AUTO-LAYOUT (4K, ULTRAWIDE, 1440P, 13" LAPTOP, PORTRAIT)
    ========================================================================== */
-@media (max-width: 1320px) {
+
+/* 27" QHD / 32" 4K / 21:9 & 32:9 Ultrawide monitors */
+@media (min-width: 1920px) {
+  html {
+    font-size: 17px;
+  }
+
   .container {
-    padding: 0 32px;
+    padding: 0 56px;
   }
 
   .hero-grid {
-    grid-template-columns: minmax(0, 510px) 1fr;
-    gap: 28px;
-  }
-
-  .hero-actions .btn {
-    padding: 12px 18px;
-    font-size: 0.87rem;
+    grid-template-columns: minmax(0, 640px) 1fr;
   }
 
   .split-stage {
-    grid-template-columns: minmax(0, 445px) 1fr;
-    gap: 28px;
-  }
-
-  .interface-layout {
-    grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
-    gap: 40px;
-  }
-
-  .download-layout {
-    grid-template-columns: minmax(0, 570px) 1fr;
+    grid-template-columns: minmax(0, 520px) 1fr;
   }
 }
 
-@media (max-width: 1024px) {
+@media (min-width: 2560px) {
+  html {
+    font-size: 18.5px;
+  }
+
+  .top-nav {
+    padding: 18px 48px;
+  }
+}
+
+/* Compact-height screens (13" MacBook Air, 1366x768, 1280x720) */
+@media (max-height: 820px) and (min-width: 1025px) {
+  .top-nav {
+    padding: 10px 24px;
+  }
+
+  .top-nav__inner {
+    height: 48px;
+  }
+
+  .section,
+  .sticky-stage {
+    padding-top: 76px;
+    padding-bottom: 40px;
+  }
+
+  .text-blur-zone {
+    padding: 20px 24px;
+  }
+
+  .hero-title {
+    font-size: clamp(2.15rem, 3.4vw, 3.1rem);
+    margin-bottom: 14px;
+  }
+
+  .hero-lead,
+  .section-desc {
+    font-size: 0.93rem;
+    margin-bottom: 18px;
+  }
+
+  .section-title {
+    font-size: clamp(1.8rem, 2.7vw, 2.5rem);
+    margin-bottom: 12px;
+  }
+
+  .stage-viewport-slot {
+    min-height: 460px;
+    transform: translateY(18px);
+  }
+}
+
+/* 13"–14" laptops & narrow desktop windows (1025px–1360px) */
+@media (max-width: 1360px) {
+  .container {
+    padding: 0 28px;
+  }
+
+  .hero-grid {
+    grid-template-columns: minmax(0, 520px) 1fr;
+    gap: 24px;
+  }
+
+  .hero-actions .btn {
+    padding: 11px 16px;
+    font-size: 0.85rem;
+  }
+
+  .split-stage {
+    grid-template-columns: minmax(0, 440px) 1fr;
+    gap: 24px;
+  }
+
+  .interface-layout {
+    grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+    gap: 36px;
+  }
+
+  .download-layout {
+    grid-template-columns: minmax(0, 540px) 1fr;
+    gap: 32px;
+  }
+}
+
+/* Portrait / Vertical monitors, split-screen & tablets (<= 1024px or vertical aspect) */
+@media (max-width: 1024px), (max-aspect-ratio: 10/10) {
   .top-nav__links {
     display: none;
+  }
+
+  .section--runway,
+  .section--runway-md {
+    min-height: auto;
+    padding: 96px 0 64px;
+  }
+
+  .sticky-stage {
+    position: relative;
+    min-height: auto;
+    padding: 0;
   }
 
   .hero-actions {
@@ -2002,6 +2089,7 @@ button {
 
   .stage-viewport-slot {
     transform: none;
+    min-height: 260px;
   }
 
   .hero-grid,
@@ -2012,27 +2100,40 @@ button {
   .feature-strip,
   .download-layout {
     grid-template-columns: 1fr;
+    max-width: 680px;
+    margin-left: auto;
+    margin-right: auto;
   }
 
   .hero-stage-spacer,
-  .stage-viewport-slot,
   .download-sculpture-slot {
-    min-height: 260px;
+    min-height: 280px;
   }
 
   .middle-click-pills,
-  .mini-dock-bar {
+  .mini-dock-bar,
+  .mac-quick-add__pills {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 640px) {
   .container {
-    padding: 0 20px;
+    padding: 0 16px;
+  }
+
+  .top-nav {
+    padding: 10px 14px;
+  }
+
+  .text-blur-zone,
+  .feature-band {
+    padding: 20px;
   }
 
   .exclusions-list,
-  .install-steps {
+  .install-steps,
+  .segmented-tabs {
     grid-template-columns: 1fr;
   }
 }
