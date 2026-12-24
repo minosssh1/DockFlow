@@ -133,4 +133,44 @@ defaults.set(true, forKey: "dockflowPausedIndefinitely")
 assertTrue(defaults.bool(forKey: "dockflowPausedIndefinitely"), "indefinite pause key persists")
 print("✅ [Bug #9] PauseManager indefinite persistence key verified")
 
+// MARK: - 7. OTA UpdateService redirect fallback parser matrix
+let absRel = UpdateService.parseReleaseFromLatestRedirect(
+    location: "https://github.com/minosssh1/DockFlow/releases/tag/3.5.2",
+    owner: "minosssh1", repo: "DockFlow"
+)
+assertTrue(absRel != nil, "valid absolute redirect must parse")
+assertTrue(absRel?.tagName == "3.5.2", "parsed tagName must be 3.5.2")
+assertTrue((absRel?.assets?.count ?? 0) == 2, "must synthesize dmg and sha256 assets")
+if let absRel {
+    assertTrue(UpdateURLValidator.isTrustedReleasePageURL(URL(string: absRel.htmlUrl)!, owner: "minosssh1", repo: "DockFlow"), "release htmlUrl must be trusted")
+    for asset in absRel.assets ?? [] {
+        assertTrue(UpdateURLValidator.isTrustedAssetDownloadURL(URL(string: asset.browserDownloadUrl)!), "asset URL must be trusted: \(asset.browserDownloadUrl)")
+    }
+}
+
+let relRel = UpdateService.parseReleaseFromLatestRedirect(
+    location: "/minosssh1/DockFlow/releases/tag/v3.5.2",
+    owner: "minosssh1", repo: "DockFlow"
+)
+assertTrue(relRel?.tagName == "v3.5.2", "valid relative redirect must parse")
+
+let badLocations = [
+    "https://evil.example.com/minosssh1/DockFlow/releases/tag/9.9.9",
+    "https://github.com/attacker/DockFlow/releases/tag/9.9.9",
+    "https://github.com/minosssh1/DockFlow/releases",
+    "https://github.com/minosssh1/DockFlow/releases/tag/..%2Fevil",
+    "https://github.com/minosssh1/DockFlow/releases/tag/3.5.2/extra",
+    "https://github.com/minosssh1/DockFlow/releases/tag/3.5.2?foo=bar",
+    "https://github.com/minosssh1/DockFlow/releases/tag/3.5.2#frag",
+    "https://github.com/minosssh1/DockFlow/releases/tag/",
+    "http://github.com/minosssh1/DockFlow/releases/tag/3.5.2"
+]
+for bad in badLocations {
+    assertTrue(
+        UpdateService.parseReleaseFromLatestRedirect(location: bad, owner: "minosssh1", repo: "DockFlow") == nil,
+        "malicious/invalid redirect must be rejected: \(bad)"
+    )
+}
+print("✅ [OTA] UpdateService redirect fallback parser matrix passed (\(badLocations.count) rejected, 2 accepted)")
+
 print("ALL_V300_REGRESSION_TESTS_PASSED")

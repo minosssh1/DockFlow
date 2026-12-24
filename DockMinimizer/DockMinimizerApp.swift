@@ -339,7 +339,7 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.5.2"
     }
 
     private var tabBlurTransition: AnyTransition {
@@ -776,6 +776,10 @@ struct SettingsView: View {
                             .foregroundColor(theme.primaryText)
                     } else if updateService.updateAvailable, let latest = updateService.latestVersion {
                         Text(L10n.otaReadyTitle(version: latest))
+                            .font(theme.bodyFont(12.5, weight: .semibold))
+                            .foregroundColor(theme.primaryText)
+                    } else if updateService.errorMessage != nil, uiState.didPerformManualCheck {
+                        Text(L10n.updateError)
                             .font(theme.bodyFont(12.5, weight: .semibold))
                             .foregroundColor(theme.primaryText)
                     } else {
