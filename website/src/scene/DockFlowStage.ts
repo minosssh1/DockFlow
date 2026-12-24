@@ -371,8 +371,10 @@ export class DockFlowStage {
   }
 
   private computeAdaptiveFov(aspect: number): number {
-    if (aspect < 0.85) return 48; // Mobile / tall portrait monitor
-    if (aspect < 1.05) return 44; // Portrait / square tablet
+    if (aspect < 0.65) return 50; // Mobile portrait phones (9:16 – 9:20)
+    if (aspect < 0.85) return 46; // Tall portrait tablets / phablets
+    if (aspect < 1.05) return 42; // Square / portrait monitors
+    if (window.innerHeight <= 540 && aspect >= 1.15) return 36; // Landscape phones
     if (aspect < 1.38) return lerp(41, 35, (aspect - 1.05) / 0.33); // 4:3 / narrow split window
     if (aspect > 2.05) return 32; // Ultrawide 21:9 / 32:9
     return 34; // Standard 16:9 & 16:10 displays
@@ -408,6 +410,13 @@ export class DockFlowStage {
       0.1,
       50
     );
+    const initialPose = this.getTargetPose(0);
+    this.cur.camX = initialPose.camX;
+    this.cur.camY = initialPose.camY;
+    this.cur.camZ = initialPose.camZ + 0.8;
+    this.cur.lookX = initialPose.lookX;
+    this.cur.lookY = initialPose.lookY;
+    this.cur.lookZ = initialPose.lookZ;
     this.camera.position.set(this.cur.camX, this.cur.camY, this.cur.camZ);
     this.camera.lookAt(this.cur.lookX, this.cur.lookY, this.cur.lookZ);
     this.scene.add(this.worldRoot);
@@ -751,6 +760,8 @@ export class DockFlowStage {
       return;
     }
 
+    if (e.pointerType === 'touch') return;
+
     stageBridge.update({ pointerX: nx, pointerY: ny });
 
     if (
@@ -780,7 +791,11 @@ export class DockFlowStage {
 
   private handlePointerDown = (e: PointerEvent): void => {
     if (isInteractiveDOMTarget(e.target)) return;
-    if (this.cur.section > 4.30 && e.clientX > window.innerWidth * 0.44) {
+    const isMobilePortrait = window.innerWidth <= 768 && window.innerWidth < window.innerHeight;
+    const inMonolithZone = isMobilePortrait
+      ? e.clientY < window.innerHeight * 0.52
+      : e.clientX > window.innerWidth * 0.44;
+    if (this.cur.section > 4.30 && inMonolithZone) {
       this.draggingMonolith = true;
       this.dragStartX = e.clientX;
       this.dragStartY = e.clientY;
@@ -804,9 +819,18 @@ export class DockFlowStage {
 
   private handleStageClick = (e: MouseEvent): void => {
     if (isInteractiveDOMTarget(e.target)) return;
-    if (this.hoveredIconIdx < 0 || this.cur.section >= 2.65) return;
+    if (this.cur.section >= 2.65 || this.iconHitMeshes.length === 0) return;
 
-    const idx = this.hoveredIconIdx;
+    let idx = this.hoveredIconIdx;
+    if (idx < 0) {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      this.pointerNDC.set((e.clientX / w) * 2 - 1, -((e.clientY / h) * 2 - 1));
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(this.iconHitMeshes, false);
+      idx = hits.length > 0 ? (hits[0].object.userData.dockIndex as number) : -1;
+    }
+    if (idx < 0) return;
     this.iconBounce[idx] = 1.0;
 
     if (this.cur.section > 1.45) {
@@ -946,13 +970,36 @@ export class DockFlowStage {
     let lookY = lerp(p0.lookY, p1.lookY, t);
     const lookZ = lerp(p0.lookZ, p1.lookZ, t);
 
-    // Multi-monitor aspect-ratio framing compensation (Ultrawide, 16:9, 16:10, 4:3, Portrait/Mobile)
+    // Multi-monitor & Mobile auto-framing compensation (Phones, Landscape Phones, Tablets, Desktop, Ultrawide)
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
     const aspect = w / h;
 
-    if (w <= 1024 || aspect < 1.05) {
-      // Stacked / Portrait / Tablet: center 3D scene horizontally and pull back so Dock never clips
+    if (h <= 540 && aspect >= 1.15) {
+      // Landscape phones (e.g. 844x390, 667x375): compact 2-column split with 3D cleanly on the right
+      camX *= 0.90;
+      lookX *= 0.90;
+      camZ += 1.05;
+      lookY -= 0.04;
+    } else if (w <= 768 && aspect < 1.0) {
+      // Portrait mobile phones (320px–768px): frame 3D scene inside the dedicated upper showcase window
+      const halfTanV = Math.tan((this.camera.fov * Math.PI) / 360);
+      const safeAspect = Math.max(0.38, aspect);
+      const dockZ = clamp(3.15 / (halfTanV * safeAspect), 10.0, 16.5);
+      const iconZ = clamp(1.85 / (halfTanV * safeAspect), 7.2, 10.6);
+      const iconMix = smoothstep(4.0, 4.7, clamped);
+      const targetZ = lerp(dockZ, iconZ, iconMix);
+
+      camX = 0.0;
+      lookX = 0.0;
+      camZ = targetZ;
+      // Lower lookY so the 3D subject projects cleanly into the unobstructed top ~34% showcase band
+      const halfVisH = targetZ * halfTanV;
+      const subjectCenterY = lerp(-0.18, 0.02, iconMix);
+      lookY = subjectCenterY - halfVisH * 0.48;
+      camY = lookY + lerp(0.55, 0.2, iconMix);
+    } else if (w <= 1024 || aspect < 1.05) {
+      // Portrait monitors & tablets (769px–1024px or vertical desktop displays)
       camX *= 0.15;
       lookX = 0.0;
       lookY -= 0.15;

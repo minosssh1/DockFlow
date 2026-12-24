@@ -122,7 +122,7 @@ export function SmartCloseSection() {
                 </div>
                 <p>
                   {!closed
-                    ? `Нажмите на крестик или кликните по 3D-иконке ${active.appName} на Dock справа, чтобы закрыть окно и увидеть реакцию индикатора.`
+                    ? `Нажмите на крестик или кликните по 3D-иконке ${active.appName} в Dock, чтобы закрыть окно и увидеть реакцию индикатора.`
                     : active.resultDetail}
                 </p>
               </div>
