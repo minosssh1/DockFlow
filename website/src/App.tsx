@@ -17,7 +17,8 @@ gsap.registerPlugin(ScrollTrigger);
 export function App() {
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const destroySmoothScroll = initSmoothScroll();
+    // Uncapped native display refresh rate for GSAP (120 / 144 / 165 / 240+ Hz)
+    gsap.ticker.lagSmoothing(500, 33);
 
     const sections = Array.from(
       document.querySelectorAll<HTMLElement>('section[data-section-index]')
@@ -65,6 +66,7 @@ export function App() {
       });
     };
 
+    const destroySmoothScroll = initSmoothScroll(computeScrollSection);
     computeScrollSection();
     window.addEventListener('scroll', computeScrollSection, { passive: true });
     window.addEventListener('resize', computeScrollSection, { passive: true });
