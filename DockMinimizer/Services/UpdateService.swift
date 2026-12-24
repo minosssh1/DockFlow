@@ -78,12 +78,14 @@ final class UpdateService: ObservableObject {
 
     private let lastCheckKey = "lastUpdateCheckTime"
     private let checkPolicyKey = "updateCheckPolicy"
+    private let etagKey = "lastUpdateETag"
+    private let cachedReleaseKey = "lastUpdateCachedReleaseData"
 
     private init() {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             currentVersion = version
         } else {
-            currentVersion = "3.1.0"
+            currentVersion = "3.5.2"
         }
 
         if let savedPolicy = UserDefaults.standard.string(forKey: checkPolicyKey),
@@ -527,17 +529,113 @@ final class UpdateService: ObservableObject {
     private func fetchLatestRelease() async throws -> GitHubRelease {
         var request = URLRequest(url: apiURL)
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
+        request.setValue("DockFlow/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 30
+
+        let cachedData = UserDefaults.standard.data(forKey: cachedReleaseKey)
+        if let etag = UserDefaults.standard.string(forKey: etagKey), cachedData != nil {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw UpdateError.invalidResponse
         }
+
+        if httpResponse.statusCode == 304, let cachedData {
+            if let decoded = try? JSONDecoder().decode(GitHubRelease.self, from: cachedData) {
+                return decoded
+            }
+            UserDefaults.standard.removeObject(forKey: etagKey)
+            UserDefaults.standard.removeObject(forKey: cachedReleaseKey)
+            throw UpdateError.decodingError
+        }
+
+        if httpResponse.statusCode == 403 || httpResponse.statusCode == 429 {
+            LogService.shared.log(level: .warning, category: "UpdateService", message: "GitHub API rate-limited (HTTP \(httpResponse.statusCode)), falling back to releases/latest redirect")
+            return try await fetchLatestReleaseViaRedirect()
+        }
+
         guard httpResponse.statusCode == 200 else {
             throw UpdateError.httpError(statusCode: httpResponse.statusCode)
         }
 
-        return try JSONDecoder().decode(GitHubRelease.self, from: data)
+        let decoded = try JSONDecoder().decode(GitHubRelease.self, from: data)
+        if let etag = httpResponse.value(forHTTPHeaderField: "ETag") {
+            UserDefaults.standard.set(etag, forKey: etagKey)
+            UserDefaults.standard.set(data, forKey: cachedReleaseKey)
+        }
+        return decoded
+    }
+
+    private func fetchLatestReleaseViaRedirect() async throws -> GitHubRelease {
+        guard let latestURL = URL(string: "https://github.com/\(githubOwner)/\(githubRepo)/releases/latest") else {
+            throw UpdateError.invalidResponse
+        }
+        var request = URLRequest(url: latestURL)
+        request.httpMethod = "HEAD"
+        request.setValue("DockFlow/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 20
+
+        let delegate = NoRedirectDelegate()
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 25
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (_, response) = try await session.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse,
+              [301, 302, 303, 307, 308].contains(httpResponse.statusCode),
+              let location = httpResponse.value(forHTTPHeaderField: "Location"),
+              let release = Self.parseReleaseFromLatestRedirect(location: location, owner: githubOwner, repo: githubRepo) else {
+            throw UpdateError.invalidResponse
+        }
+        return release
+    }
+
+    /// Parses a GitHub `/releases/latest` redirect `Location` header into a minimal verified `GitHubRelease`.
+    static func parseReleaseFromLatestRedirect(location: String, owner: String, repo: String) -> GitHubRelease? {
+        let trimmed = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let resolved = URL(string: trimmed, relativeTo: URL(string: "https://github.com"))?.absoluteURL,
+              resolved.query == nil,
+              resolved.fragment == nil,
+              UpdateURLValidator.isTrustedReleasePageURL(resolved, owner: owner, repo: repo) else {
+            return nil
+        }
+
+        let tagPrefix = "/\(owner)/\(repo)/releases/tag/"
+        guard resolved.path.lowercased().hasPrefix(tagPrefix.lowercased()) else {
+            return nil
+        }
+
+        let rawTag = String(resolved.path.dropFirst(tagPrefix.count))
+        guard !rawTag.isEmpty,
+              !rawTag.contains("/"),
+              !rawTag.contains(".."),
+              rawTag.unicodeScalars.allSatisfy({ s in
+                  let v = s.value
+                  return (v >= 48 && v <= 57)   // 0-9
+                      || (v >= 65 && v <= 90)   // A-Z
+                      || (v >= 97 && v <= 122)  // a-z
+                      || v == 46 || v == 95 || v == 43 || v == 45 // . _ + -
+              }) else {
+            return nil
+        }
+
+        let releasePage = "https://github.com/\(owner)/\(repo)/releases/tag/\(rawTag)"
+        let dmgURL = "https://github.com/\(owner)/\(repo)/releases/download/\(rawTag)/DockFlow-Installer.dmg"
+        let shaURL = "https://github.com/\(owner)/\(repo)/releases/download/\(rawTag)/DockFlow-Installer.dmg.sha256"
+
+        return GitHubRelease(
+            tagName: rawTag,
+            htmlUrl: releasePage,
+            assets: [
+                GitHubAsset(name: "DockFlow-Installer.dmg", browserDownloadUrl: dmgURL),
+                GitHubAsset(name: "DockFlow-Installer.dmg.sha256", browserDownloadUrl: shaURL)
+            ]
+        )
     }
 
     /// SemVer comparison supporting pre-release tags (e.g., `1.0.6-beta.1` < `1.0.6`).
@@ -613,6 +711,19 @@ enum UpdateError: LocalizedError {
         case .installLocationNotWritable:
             return L10n.updateLocationNotWritableError
         }
+    }
+}
+
+/// Refuses automatic redirects so `/releases/latest` returns its `302 Location` header without fetching HTML.
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 
