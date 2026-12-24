@@ -7,9 +7,9 @@
 <br/>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v2.5.0-ECECEC?style=for-the-badge&labelColor=1F1522" alt="Release v2.5.0" />
+  <img src="https://img.shields.io/github/v/release/minosssh1/DockFlow?style=for-the-badge&label=Release&color=ECECEC&labelColor=1F1522" alt="Latest Release" />
   <img src="https://img.shields.io/badge/macOS-14.0%2B-ECECEC?style=for-the-badge&logo=apple&logoColor=white&labelColor=1F1522" alt="macOS 14.0+" />
-  <img src="https://img.shields.io/badge/Apple_Silicon-arm64-ECECEC?style=for-the-badge&labelColor=1F1522" alt="Apple Silicon" />
+  <img src="https://img.shields.io/badge/Universal-arm64_%2B_x86__64-ECECEC?style=for-the-badge&labelColor=1F1522" alt="Universal macOS (Apple Silicon & Intel)" />
   <img src="https://img.shields.io/badge/CPU_Idle-0.0%25-4ADE80?style=for-the-badge&labelColor=1F1522" alt="0.0% Idle CPU" />
   <img src="https://img.shields.io/badge/Swift-Native-F05138?style=for-the-badge&logo=swift&logoColor=white&labelColor=1F1522" alt="Swift" />
   <img src="https://img.shields.io/badge/License-MIT-ECECEC?style=for-the-badge&labelColor=1F1522" alt="MIT License" />
@@ -23,7 +23,7 @@
 
 <br/>
 
-<img src="assets/screenshots/showcase_ru.png" width="880" alt="DockFlow v2.2.0 — Правила, Исключения и Система" />
+<img src="assets/screenshots/showcase_ru.png" width="880" alt="DockFlow — Правила, Исключения и Система" />
 
 </div>
 
@@ -84,7 +84,7 @@
 
 ---
 
-### 🚀 Возможности v2.2.0
+### 🚀 Возможности
 
 | Возможность | Описание |
 |---|---|
