@@ -87,25 +87,6 @@ class LocalizationManager: ObservableObject {
 enum L10n {
     private static var lm: LocalizationManager { LocalizationManager.shared }
 
-    // Header
-    static var subtitle: String {
-        lm.text(
-            ru: "Управление Доком и закрытие окон (⌘Q)",
-            en: "Dock window management and quit on close (⌘Q)",
-            zh: "Dock 窗口管理与快捷退出 (⌘Q)",
-            uk: "Керування Доком та закриття вікон (⌘Q)"
-        )
-    }
-
-    static var runningInBackground: String {
-        lm.text(
-            ru: "Работает в фоновом режиме",
-            en: "Running in background",
-            zh: "后台运行中",
-            uk: "Працює у фоновому режимі"
-        )
-    }
-
     // Section 1
     static var genieTitle: String {
         lm.text(
@@ -170,51 +151,6 @@ enum L10n {
         )
     }
 
-    static var middleClickSubtitle: String {
-        lm.text(
-            ru: "Действие при среднем клике по иконке приложения",
-            en: "Action when middle-clicking an application icon",
-            zh: "中键点击应用程序图标时的操作",
-            uk: "Дія при середньому кліку по іконці програми"
-        )
-    }
-
-    static var middleClickNewWindow: String {
-        lm.text(
-            ru: "Новое окно (⌘N)",
-            en: "New Window (⌘N)",
-            zh: "新建窗口 (⌘N)",
-            uk: "Нове вікно (⌘N)"
-        )
-    }
-
-    static var middleClickQuitApp: String {
-        lm.text(
-            ru: "Завершить (⌘Q)",
-            en: "Quit App (⌘Q)",
-            zh: "退出程序 (⌘Q)",
-            uk: "Завершити (⌘Q)"
-        )
-    }
-
-    static var middleClickHideApp: String {
-        lm.text(
-            ru: "Скрыть (⌘H)",
-            en: "Hide (⌘H)",
-            zh: "隐藏程序 (⌘H)",
-            uk: "Сховати (⌘H)"
-        )
-    }
-
-    static var middleClickDisabled: String {
-        lm.text(
-            ru: "Отключено",
-            en: "Disabled",
-            zh: "已禁用",
-            uk: "Вимкнено"
-        )
-    }
-
     static var quitOnCloseTitle: String {
         lm.text(
             ru: "Полное закрытие по крестику (⌘Q)",
@@ -233,37 +169,6 @@ enum L10n {
         )
     }
 
-    static var exclusionsTitle: String {
-        lm.text(
-            ru: "Исключения закрытия (⌘Q)",
-            en: "Close Exclusions (⌘Q)",
-            zh: "退出排除列表 (⌘Q)",
-            uk: "Винятки закриття (⌘Q)"
-        )
-    }
-
-    static func exclusionsSubtitle(count: Int) -> String {
-        switch lm.activeLanguageCode {
-        case "en":
-            return "\(count) apps stay running in background"
-        case "zh-Hans":
-            return "\(count) 个应用保持后台运行"
-        case "uk":
-            return "\(count) програм залишаються працювати у фоні"
-        default:
-            return "\(count) приложений остаются работать в фоне"
-        }
-    }
-
-    static var configure: String {
-        lm.text(
-            ru: "Настроить...",
-            en: "Configure...",
-            zh: "设置...",
-            uk: "Налаштувати..."
-        )
-    }
-
     // Section 2: System Settings
     static var launchAtLoginTitle: String {
         lm.text(
@@ -271,15 +176,6 @@ enum L10n {
             en: "Launch at Login",
             zh: "开机自启动",
             uk: "Запуск під час входу в систему"
-        )
-    }
-
-    static var launchAtLoginSubtitle: String {
-        lm.text(
-            ru: "Автоматически запускать DockFlow при включении Mac",
-            en: "Automatically start DockFlow when you log in",
-            zh: "Mac 开机时自动启动 DockFlow",
-            uk: "Автоматично запускати DockFlow при включенні Mac"
         )
     }
 
@@ -292,67 +188,12 @@ enum L10n {
         )
     }
 
-    static var showPanelOnLaunchSubtitle: String {
-        lm.text(
-            ru: "Открывать это окно настроек при каждом запуске системы",
-            en: "Open this settings window whenever the system starts",
-            zh: "每次系统启动时显示此设置窗口",
-            uk: "Відкривати це вікно налаштувань під час кожного запуску системи"
-        )
-    }
-
     static var languageTitle: String {
         lm.text(
             ru: "Язык интерфейса",
             en: "Interface Language",
             zh: "界面语言",
             uk: "Мова інтерфейсу"
-        )
-    }
-
-    static var languageSubtitle: String {
-        lm.text(
-            ru: "Выберите язык приложения",
-            en: "Select application language",
-            zh: "选择应用程序语言",
-            uk: "Виберіть мову програми"
-        )
-    }
-
-    // Section 3: Accessibility
-    static var accessibilityTitle: String {
-        lm.text(
-            ru: "Универсальный доступ",
-            en: "Accessibility",
-            zh: "辅助功能权限",
-            uk: "Універсальний доступ"
-        )
-    }
-
-    static var accessibilityGranted: String {
-        lm.text(
-            ru: "Доступ предоставлен, все системные функции активны",
-            en: "Permission granted, all system features active",
-            zh: "已获得权限，所有系统功能正常运作",
-            uk: "Доступ надано, всі системні функції активні"
-        )
-    }
-
-    static var accessibilityRequired: String {
-        lm.text(
-            ru: "Требуется разрешение для перехвата кликов по Доку",
-            en: "Permission required to intercept Dock clicks",
-            zh: "需要权限以检测和处理 Dock 点击",
-            uk: "Потрібен дозвіл для перехоплення кліків по Доку"
-        )
-    }
-
-    static var setup: String {
-        lm.text(
-            ru: "Настроить",
-            en: "Configure",
-            zh: "去设置",
-            uk: "Налаштувати"
         )
     }
 
@@ -375,25 +216,7 @@ enum L10n {
         )
     }
 
-    static var done: String {
-        lm.text(
-            ru: "Готово",
-            en: "Done",
-            zh: "完成",
-            uk: "Готово"
-        )
-    }
-
     // Exclusions Sheet
-    static var exclusionsHeaderTitle: String {
-        lm.text(
-            ru: "Исключения закрытия по крестику",
-            en: "Quit on Close Exclusions",
-            zh: "红叉退出排除列表",
-            uk: "Винятки закриття по хрестику"
-        )
-    }
-
     static var exclusionsHeaderSubtitle: String {
         lm.text(
             ru: "Эти приложения не завершаются (⌘Q) при закрытии окна и продолжают работать в фоне",
@@ -458,15 +281,6 @@ enum L10n {
     }
 
     // Menu Bar Menu
-    static var dockFlowActive: String {
-        lm.text(
-            ru: "DockFlow активен",
-            en: "DockFlow is active",
-            zh: "DockFlow 运行中",
-            uk: "DockFlow активний"
-        )
-    }
-
     static var settings: String {
         lm.text(
             ru: "Настройки...",
@@ -657,8 +471,6 @@ enum L10n {
         )
     }
 
-    static var settingsWindowTitle: String { "DockFlow" }
-
     // Additional Settings Controls
     static var loggingTitle: String {
         lm.text(
@@ -669,30 +481,12 @@ enum L10n {
         )
     }
 
-    static var loggingSubtitle: String {
-        lm.text(
-            ru: "Записывать события работы в ~/Library/Logs/DockFlow/",
-            en: "Write runtime diagnostics to ~/Library/Logs/DockFlow/",
-            zh: "将运行日志写入 ~/Library/Logs/DockFlow/",
-            uk: "Записувати події роботи в ~/Library/Logs/DockFlow/"
-        )
-    }
-
     static var updatePolicyTitle: String {
         lm.text(
             ru: "Проверка обновлений",
             en: "Update Check",
             zh: "更新检查",
             uk: "Перевірка оновлень"
-        )
-    }
-
-    static var updatePolicySubtitle: String {
-        lm.text(
-            ru: "Частота автоматического поиска новых версий на GitHub",
-            en: "How often to check GitHub for new releases",
-            zh: "自动在 GitHub 上检查新版本的频率",
-            uk: "Частота автоматичного пошуку нових версій на GitHub"
         )
     }
 
@@ -733,15 +527,6 @@ enum L10n {
     }
 
     // File Picker & Exclusions Window
-    static var exclusionsWindowTitle: String {
-        lm.text(
-            ru: "Исключения закрытия (⌘Q) — DockFlow",
-            en: "Quit Exclusions (⌘Q) — DockFlow",
-            zh: "退出排除列表 (⌘Q) — DockFlow",
-            uk: "Винятки закриття (⌘Q) — DockFlow"
-        )
-    }
-
     static var filePickerAddButton: String {
         lm.text(
             ru: "Добавить",

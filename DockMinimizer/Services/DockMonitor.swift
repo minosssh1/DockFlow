@@ -59,7 +59,6 @@ final class DockMonitor: ObservableObject {
         var runLoopSource: CFRunLoopSource?
         var tapRunLoop: CFRunLoop?
         var isStartingTap: Bool = false
-        var suppressedLeftUpUntilNs: UInt64 = 0
         var suppressedOtherUpUntilNs: UInt64 = 0
         var pendingLeftGesture: PendingLeftGesture? = nil
         var genieMinimizeEnabled: Bool = true
@@ -159,7 +158,6 @@ final class DockMonitor: ObservableObject {
     func setPaused(_ paused: Bool) {
         tapLock.withLock { state in
             state.isPaused = paused
-            state.suppressedLeftUpUntilNs = 0
             state.suppressedOtherUpUntilNs = 0
             if let tap = state.eventTap {
                 CGEvent.tapEnable(tap: tap, enable: !paused)
@@ -272,7 +270,6 @@ final class DockMonitor: ObservableObject {
             state.runLoopSource = nil
             state.tapRunLoop = nil
             state.isStartingTap = false
-            state.suppressedLeftUpUntilNs = 0
             state.suppressedOtherUpUntilNs = 0
             return out
         }
@@ -390,15 +387,10 @@ final class DockMonitor: ObservableObject {
         }
 
         if type == .leftMouseUp {
-            let (shouldSuppressLegacy, pending) = tapLock.withLock { state -> (Bool, PendingLeftGesture?) in
-                let suppress = state.suppressedLeftUpUntilNs != 0 && now <= state.suppressedLeftUpUntilNs
-                state.suppressedLeftUpUntilNs = 0
+            let pending = tapLock.withLock { state -> PendingLeftGesture? in
                 let g = state.pendingLeftGesture
                 state.pendingLeftGesture = nil
-                return (suppress, g)
-            }
-            if shouldSuppressLegacy {
-                return true
+                return g
             }
             guard let pending, !PauseManager.shared.isPausedNow else {
                 return false
@@ -443,14 +435,11 @@ final class DockMonitor: ObservableObject {
             return false
         }
 
-        let consumed = autoreleasepool { handleLeftMouseDown(location: event.location, now: now) }
-        if consumed {
-            tapLock.withLock { $0.suppressedLeftUpUntilNs = now &+ 2_000_000_000 }
-        }
-        return consumed
+        autoreleasepool { handleLeftMouseDown(location: event.location, now: now) }
+        return false
     }
 
-    private func handleLeftMouseDown(location: CGPoint, now: UInt64) -> Bool {
+    private func handleLeftMouseDown(location: CGPoint, now: UInt64) {
         tapLock.withLock { $0.pendingLeftGesture = nil }
 
         let (genieEnabled, quitOnClose) = tapLock.withLock {
@@ -466,24 +455,23 @@ final class DockMonitor: ObservableObject {
                         $0.pendingLeftGesture = .dockFrontmost(tile: dockItem, app: frontApp, downLocation: location, downTimeNs: now)
                     }
                 }
-                return false
+                return
             }
             if dockItem.isRunning, let targetApp = findRunningApp(for: dockItem),
                WindowMinimizer.shared.isAllMinimizedMultiWindow(app: targetApp) {
                 tapLock.withLock {
                     $0.pendingLeftGesture = .dockAllMinimizedMulti(tile: dockItem, app: targetApp, downLocation: location, downTimeNs: now)
                 }
-                return false
             }
-            return false
+            return
         }
 
         // 2. Red close button click (⌘Q on last window) with fast WindowServer titlebar corner pre-filter
         guard quitOnClose, isLocationInsideEligibleTitlebarCorner(location) else {
-            return false
+            return
         }
 
-        return handleCloseButtonClick(at: location, now: now)
+        handleCloseButtonClick(at: location, now: now)
     }
 
     private func handleLeftMouseUp(pending: PendingLeftGesture, location: CGPoint, now: UInt64) -> Bool {
@@ -617,37 +605,37 @@ final class DockMonitor: ObservableObject {
 
     // MARK: - Close Button Handling
 
-    private func handleCloseButtonClick(at location: CGPoint, now: UInt64) -> Bool {
+    private func handleCloseButtonClick(at location: CGPoint, now: UInt64) {
         var hitElem: AXUIElement?
         guard AXUIElementCopyElementAtPosition(systemWideElement, Float(location.x), Float(location.y), &hitElem) == .success,
               let element = hitElem else {
-            return false
+            return
         }
 
         AXHelper.setTimeout(element, AXHelper.defaultTimeout)
         guard AXHelper.copyString(element, kAXSubroleAttribute as String) == (kAXCloseButtonSubrole as String) else {
-            return false
+            return
         }
 
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success, pid != 0 else {
-            return false
+            return
         }
 
         guard let app = NSRunningApplication(processIdentifier: pid),
               app.activationPolicy == .regular,
               !AppPolicy.isQuitExcluded(app: app) else {
-            return false
+            return
         }
 
         // Validate that the close button belongs to a top-level window's own kAXCloseButtonAttribute
         guard let targetWindow = WindowClassifier.resolveTopLevelWindow(forCloseButton: element, pid: pid) else {
-            return false
+            return
         }
 
         let classified = WindowClassifier.classifyWindows(for: pid)
         guard !classified.isEmpty else {
-            return false
+            return
         }
 
         let knownIDs = Set(classified.compactMap { $0.windowID })
@@ -658,7 +646,7 @@ final class DockMonitor: ObservableObject {
         // Never kill (or arm AutoQuitter for!) an app with active PiP, auxiliary windows, or windows on another Space.
         if hasOtherSpaces || hasActivePiP || hasAuxOrModal {
             LogService.shared.log(category: "CloseButton", message: "Skipping close-to-quit for PID \(pid): aux=\(hasAuxOrModal), pip=\(hasActivePiP), otherSpaces=\(hasOtherSpaces)")
-            return false
+            return
         }
 
         let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")
@@ -678,14 +666,13 @@ final class DockMonitor: ObservableObject {
                     downTimeNs: now
                 )
             }
-            return false
+            return
         }
 
         // For all non-browser apps (or browsers with 2+ windows), let macOS handle windowShouldClose
         // and Save/Cancel sheets natively, then let AutoQuitter terminate once 0 windows remain.
         LogService.shared.log(category: "CloseButton", message: "Arming AutoQuitter for \(appName) (PID: \(pid)), windows: \(classified.count)")
         AutoQuitter.shared.armForClose(pid: pid)
-        return false
     }
 
     // MARK: - Middle-Click Handling
