@@ -40,10 +40,19 @@ private final class FloatingMenuPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+extension Notification.Name {
+    static let dockFlowAccessibilityPromptRequested = Notification.Name("dockFlowAccessibilityPromptRequested")
+}
+
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     var statusItem: NSStatusItem?
     var dockMonitor: DockMonitor?
-    private var permissionAlertShown = false
+    private var isPresentingAccessibilityAlert = false
+    private var isResettingAccessibility = false
+    private var permissionAlertDismissed = false
+    private var accessibilityHealthy = true
+    private let hadPriorInstallAtLaunch: Bool
+    private static let axWasEverTrustedKey = "axWasEverTrusted"
     private var floatingPanel: FloatingMenuPanel?
     private var visualEffectView: NSVisualEffectView?
     private var panelHostingView: NSHostingView<SettingsView>?
@@ -62,6 +71,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     private var updateService = UpdateService.shared
 
     override init() {
+        // Must snapshot prior-install signals BEFORE LegacyDefaultsMigrator sets migratedFromLegacyBundle_v1 = true.
+        let defaults = UserDefaults.standard
+        self.hadPriorInstallAtLaunch = AccessibilityHealth.detectPriorInstall(
+            hasLegacyMigrationFlag: defaults.bool(forKey: "migratedFromLegacyBundle_v1"),
+            hasLastUpdateCheck: defaults.object(forKey: "lastUpdateCheckTime") != nil,
+            hasSavedExclusions: defaults.object(forKey: "quitOnCloseExcludedBundleIDs") != nil
+        )
         LegacyDefaultsMigrator.migrateIfNeeded()
         super.init()
     }
@@ -101,6 +117,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         checkAccessibilityPermission()
 
         dockMonitor = DockMonitor.shared
+        accessibilityHealthy = AXIsProcessTrusted()
+        updateStatusItemAppearance()
+
+        NotificationCenter.default.publisher(for: .dockFlowAccessibilityPromptRequested)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.presentAccessibilityAlert(force: false)
+            }
+            .store(in: &cancellables)
+
+        DockMonitor.shared.$isFullyFunctional
+            .removeDuplicates()
+            .debounce(for: .seconds(2), scheduler: RunLoop.main)
+            .sink { [weak self] healthy in
+                guard let self else { return }
+                self.accessibilityHealthy = healthy
+                if healthy && AXIsProcessTrusted() {
+                    UserDefaults.standard.set(true, forKey: Self.axWasEverTrustedKey)
+                    self.permissionAlertDismissed = false
+                }
+                self.updateStatusItemAppearance()
+            }
+            .store(in: &cancellables)
+
         AutoQuitter.shared.start()
         ScreenCaptureClipboardService.shared.start()
 
@@ -108,7 +148,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         let showPanelOnLaunch = hasKey ? UserDefaults.standard.bool(forKey: "showPanelOnLaunch") : false
         if showPanelOnLaunch {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                self?.openPopover()
+                guard let self,
+                      self.accessibilityHealthy,
+                      !self.isPresentingAccessibilityAlert,
+                      !self.isModalSuspended else { return }
+                self.openPopover()
             }
         }
 
@@ -156,29 +200,155 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     }
 
     private func checkAccessibilityPermission() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let hasPermission = AXIsProcessTrustedWithOptions(options)
-
-        if !hasPermission {
-            showPermissionAlert()
+        if AXIsProcessTrusted() {
+            UserDefaults.standard.set(true, forKey: Self.axWasEverTrustedKey)
+            accessibilityHealthy = true
+        } else {
+            accessibilityHealthy = false
+            presentAccessibilityAlert(force: false)
         }
     }
 
-    private func showPermissionAlert() {
-        guard !permissionAlertShown else { return }
-        permissionAlertShown = true
+    private func openAccessibilitySettingsWithPrompt() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
 
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.messageText = L10n.permissionRequiredTitle
-            alert.informativeText = L10n.permissionRequiredMessage
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: L10n.openSystemSettings)
-            alert.addButton(withTitle: L10n.later)
+    /// Temporarily hides the `.statusBar`-level floating panel so modal `NSAlert` windows (level 8) are never occluded.
+    private func withModalAlertSuspended<T>(_ body: () -> T) -> T {
+        let wasSuspended = isModalSuspended
+        isModalSuspended = true
+        let wasVisible = floatingPanel?.isVisible == true
+        if wasVisible {
+            closePopover()
+        }
+        defer {
+            isModalSuspended = wasSuspended
+        }
+        return body()
+    }
 
-            if alert.runModal() == .alertFirstButtonReturn {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                    NSWorkspace.shared.open(url)
+    private func resetAndRequestAccessibilityPermission() {
+        guard !isResettingAccessibility else { return }
+        isResettingAccessibility = true
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            process.arguments = ["reset", "Accessibility", CodeSignatureVerifier.bundleIdentifier]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+
+            let exitSemaphore = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in exitSemaphore.signal() }
+
+            var exitCode: Int32 = -1
+            do {
+                try process.run()
+                if exitSemaphore.wait(timeout: .now() + 10) == .timedOut {
+                    if process.isRunning {
+                        process.terminate()
+                    }
+                    LogService.shared.log(level: .error, category: "AppDelegate", message: "tccutil reset timed out after 10s")
+                } else {
+                    exitCode = process.terminationStatus
+                }
+            } catch {
+                LogService.shared.log(level: .error, category: "AppDelegate", message: "tccutil failed to launch: \(error.localizedDescription)")
+            }
+            LogService.shared.log(category: "AppDelegate", message: "tccutil reset Accessibility exited with status \(exitCode)")
+
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isResettingAccessibility = false
+                if exitCode == 0 {
+                    DockMonitor.shared.handlePostTCCReset()
+                    self.openAccessibilitySettingsWithPrompt()
+                } else {
+                    guard !self.isPresentingAccessibilityAlert else { return }
+                    self.isPresentingAccessibilityAlert = true
+                    defer { self.isPresentingAccessibilityAlert = false }
+                    self.withModalAlertSuspended {
+                        NSApp.activate(ignoringOtherApps: true)
+                        let errorAlert = NSAlert()
+                        errorAlert.messageText = L10n.permissionResetFailedTitle
+                        errorAlert.informativeText = L10n.permissionResetFailedMessage
+                        errorAlert.alertStyle = .warning
+                        errorAlert.addButton(withTitle: L10n.openSystemSettings)
+                        _ = errorAlert.runModal()
+                    }
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+    }
+
+    private func presentAccessibilityAlert(force: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard !self.isPresentingAccessibilityAlert, !self.isResettingAccessibility else { return }
+            if !force && self.permissionAlertDismissed { return }
+            self.isPresentingAccessibilityAlert = true
+            defer { self.isPresentingAccessibilityAlert = false }
+
+            let defaults = UserDefaults.standard
+            let wasEverTrusted = defaults.bool(forKey: Self.axWasEverTrustedKey) || self.hadPriorInstallAtLaunch
+            let isTrusted = AXIsProcessTrusted()
+            let health = AccessibilityHealth.evaluate(isTrusted: isTrusted, wasEverTrusted: wasEverTrusted)
+
+            if health == .healthy {
+                defaults.set(true, forKey: Self.axWasEverTrustedKey)
+                self.permissionAlertDismissed = false
+                if force && !self.accessibilityHealthy {
+                    // Trusted by TCC but event tap is not running; attempt re-enable and offer recovery.
+                    DockMonitor.shared.reenableTap()
+                } else {
+                    return
+                }
+            }
+
+            self.withModalAlertSuspended {
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+
+                let effectiveHealth: AccessibilityHealth = (health == .healthy) ? .staleAfterUpdate : health
+                switch effectiveHealth {
+                case .staleAfterUpdate:
+                    alert.messageText = L10n.permissionStaleTitle
+                    alert.informativeText = L10n.permissionStaleMessage
+                    alert.addButton(withTitle: L10n.resetAndRequestPermission)
+                    alert.addButton(withTitle: L10n.openSystemSettings)
+                    alert.addButton(withTitle: L10n.later)
+
+                    let response = alert.runModal()
+                    if response == .alertFirstButtonReturn {
+                        self.resetAndRequestAccessibilityPermission()
+                    } else if response == .alertSecondButtonReturn {
+                        self.openAccessibilitySettingsWithPrompt()
+                    } else {
+                        self.permissionAlertDismissed = true
+                    }
+                case .missing:
+                    alert.messageText = L10n.permissionRequiredTitle
+                    alert.informativeText = L10n.permissionRequiredMessage
+                    alert.addButton(withTitle: L10n.openSystemSettings)
+                    alert.addButton(withTitle: L10n.later)
+
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        self.openAccessibilitySettingsWithPrompt()
+                    } else {
+                        self.permissionAlertDismissed = true
+                    }
+                case .healthy:
+                    break
                 }
             }
         }
@@ -314,9 +484,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     private func updateStatusItemAppearance() {
         guard let button = statusItem?.button else { return }
         let paused = PauseManager.shared.isPaused
-        let symbolName = paused
-            ? "pause.circle"
-            : (updateService.updateAvailable ? "dock.arrow.down.rectangle" : "dock.rectangle")
+        let symbolName: String
+        if paused {
+            symbolName = "pause.circle"
+        } else if !accessibilityHealthy {
+            symbolName = "exclamationmark.triangle"
+        } else if updateService.updateAvailable {
+            symbolName = "dock.arrow.down.rectangle"
+        } else {
+            symbolName = "dock.rectangle"
+        }
         if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "DockFlow") {
             let configured = image.withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium)) ?? image
             configured.isTemplate = true
@@ -328,6 +505,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         button.alphaValue = paused ? 0.72 : 1.0
         if paused {
             button.toolTip = L10n.pausedTooltip(clock: PauseManager.shared.formattedResumeClock())
+        } else if !accessibilityHealthy {
+            button.toolTip = L10n.accessibilityMissingTooltip
         } else {
             button.toolTip = updateService.updateAvailable
                 ? "DockFlow (\(L10n.updateAvailable))"
@@ -352,6 +531,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     private func showContextMenu() {
         guard let item = statusItem, let button = item.button else { return }
         let menu = NSMenu()
+
+        if !accessibilityHealthy {
+            let fixItem = NSMenuItem(title: L10n.fixAccessibilityMenuItem, action: #selector(fixAccessibilityFromMenu), keyEquivalent: "")
+            fixItem.target = self
+            menu.addItem(fixItem)
+            menu.addItem(NSMenuItem.separator())
+        }
 
         let settingsItem = NSMenuItem(title: L10n.settings, action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
@@ -433,28 +619,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
     }
 
     private func targetPanelFrame(for height: CGFloat, verticalOffset: CGFloat = 0) -> NSRect {
-        let panelWidth: CGFloat = 446
-        let clampedHeight = max(260, height)
+        let mouseLocation = NSEvent.mouseLocation
+        let mouseScreen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })
+        let fallbackVisible = mouseScreen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        guard let buttonWindow = statusItem?.button?.window else {
-            let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            return NSRect(
-                x: screenFrame.midX - panelWidth / 2.0,
-                y: screenFrame.maxY - clampedHeight - 36 + verticalOffset,
-                width: panelWidth,
-                height: clampedHeight
-            )
-        }
-
-        let buttonFrame = buttonWindow.frame
-        let targetScreen = buttonWindow.screen ?? NSScreen.main
-        var originX = buttonFrame.midX - panelWidth / 2.0
-        if let visible = targetScreen?.visibleFrame {
-            originX = min(max(originX, visible.minX + 10.0), visible.maxX - panelWidth - 10.0)
-        }
-        let topAnchorY = round(buttonFrame.minY - 6.0)
-        let originY = topAnchorY - clampedHeight + verticalOffset
-        return NSRect(x: originX, y: originY, width: panelWidth, height: clampedHeight)
+        let buttonWindow = statusItem?.button?.window
+        let buttonVisible = buttonWindow?.occlusionState.contains(.visible) ?? false
+        return FloatingPanelGeometry.computeFrame(
+            panelWidth: 446,
+            height: height,
+            verticalOffset: verticalOffset,
+            buttonFrame: buttonWindow?.frame,
+            buttonVisible: buttonVisible,
+            buttonScreenVisibleFrame: buttonWindow?.screen?.visibleFrame,
+            fallbackScreenVisibleFrame: fallbackVisible,
+            mouseLocation: mouseLocation
+        )
     }
 
     private func measureNaturalHeight(for tab: PopoverTab) -> CGFloat {
@@ -660,17 +842,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         UserDefaults.standard.set(!current, forKey: key)
     }
 
+    @objc private func fixAccessibilityFromMenu() {
+        presentAccessibilityAlert(force: true)
+    }
+
     @objc private func checkPermissionStatus() {
-        if AXIsProcessTrusted() {
-            let alert = NSAlert()
-            alert.messageText = L10n.permissionGrantedTitle
-            alert.informativeText = L10n.permissionGrantedMessage
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: L10n.ok)
-            alert.runModal()
+        if AXIsProcessTrusted() && DockMonitor.shared.isFullyFunctional {
+            UserDefaults.standard.set(true, forKey: Self.axWasEverTrustedKey)
+            withModalAlertSuspended {
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.messageText = L10n.permissionGrantedTitle
+                alert.informativeText = L10n.permissionGrantedMessage
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: L10n.ok)
+                alert.runModal()
+            }
         } else {
-            permissionAlertShown = false
-            showPermissionAlert()
+            presentAccessibilityAlert(force: true)
         }
     }
 
@@ -680,18 +869,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
 
     private func showUpdateAvailableAlert() {
         LogService.shared.log(category: "UpdateService", message: "Showing update dialog: \(updateService.latestVersion ?? "?")")
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = L10n.updateAlertTitle
-        alert.informativeText = L10n.updateAlertMessage(
-            current: updateService.currentVersion,
-            latest: updateService.latestVersion ?? "?"
-        )
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: L10n.updateNow)
-        alert.addButton(withTitle: L10n.later)
-
-        if alert.runModal() == .alertFirstButtonReturn {
+        let shouldUpdate = withModalAlertSuspended { () -> Bool in
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = L10n.updateAlertTitle
+            alert.informativeText = L10n.updateAlertMessage(
+                current: updateService.currentVersion,
+                latest: updateService.latestVersion ?? "?"
+            )
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: L10n.updateNow)
+            alert.addButton(withTitle: L10n.later)
+            return alert.runModal() == .alertFirstButtonReturn
+        }
+        if shouldUpdate {
             performAutoUpdate()
         }
     }
@@ -701,6 +892,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             updateService.openReleasePage()
             return
         }
+        let pinnedSHA256URL = updateService.sha256URL
+        let currentInstalledVersion = updateService.currentVersion
 
         if let existingWin = updateWindow {
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -782,6 +975,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                 viewModel.progress = 1.0
                 viewModel.isIndeterminate = true
 
+                // Hand staging directory ownership to updateVerifyTask so cancel() never deletes it mid-hdiutil.
+                downloader.releaseStagingDirectoryForInstall()
+
                 self.updateVerifyTask?.cancel()
                 self.updateVerifyTask = Task { [weak self] in
                     guard let self else { return }
@@ -789,7 +985,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                     do {
                         try await self.updateService.verifyDMGChecksum(
                             dmgURL: stagedDMG,
-                            sha256URL: self.updateService.sha256URL
+                            sha256URL: pinnedSHA256URL
+                        )
+                        try Task.checkCancellation()
+
+                        try await self.updateService.verifyDMGSignature(
+                            dmgURL: stagedDMG,
+                            minimumNewerThan: currentInstalledVersion
                         )
                         try Task.checkCancellation()
 
@@ -807,7 +1009,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                                 try? FileManager.default.removeItem(at: stageDir)
                                 return
                             }
-                            downloader.releaseStagingDirectoryForInstall()
                             try self.updateService.applyUpdateAndRestart(dmgPath: stagedDMG.path)
                             self.updateWindow?.close()
                             self.updateWindow = nil

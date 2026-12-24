@@ -27,6 +27,7 @@
 		AAA019 /* uk in Resources */ = {isa = PBXBuildFile; fileRef = AAA121 /* uk */; };
 		AAA020 /* ScreenCaptureClipboardService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA122 /* ScreenCaptureClipboardService.swift */; };
 		AAA021 /* PauseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA123 /* PauseManager.swift */; };
+		AAA022 /* TrustVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA124 /* TrustVerification.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -52,6 +53,7 @@
 		AAA121 /* uk */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = uk; path = uk.lproj/Localizable.strings; sourceTree = "<group>"; };
 		AAA122 /* ScreenCaptureClipboardService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureClipboardService.swift; sourceTree = "<group>"; };
 		AAA123 /* PauseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseManager.swift; sourceTree = "<group>"; };
+		AAA124 /* TrustVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustVerification.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -109,6 +111,7 @@
 				AAA123 /* PauseManager.swift */,
 				AAA122 /* ScreenCaptureClipboardService.swift */,
 				AAA108 /* LogService.swift */,
+				AAA124 /* TrustVerification.swift */,
 				AAA113 /* UpdateService.swift */,
 			);
 			path = Services;
@@ -222,6 +225,7 @@
 				AAA020 /* ScreenCaptureClipboardService.swift in Sources */,
 				AAA007 /* LogService.swift in Sources */,
 				AAA008 /* L10n.swift in Sources */,
+				AAA022 /* TrustVerification.swift in Sources */,
 				AAA011 /* UpdateService.swift in Sources */,
 				AAA017 /* UpdateWindow.swift in Sources */,
 			);
@@ -355,10 +359,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_IDENTITY = "DockFlow";
+				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
@@ -368,7 +372,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.5.0;
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dockflow.app;
 				PRODUCT_NAME = DockFlow;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -382,10 +386,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_IDENTITY = "DockFlow";
+				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -395,7 +399,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.5.0;
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dockflow.app;
 				PRODUCT_NAME = DockFlow;
 				PROVISIONING_PROFILE_SPECIFIER = "";

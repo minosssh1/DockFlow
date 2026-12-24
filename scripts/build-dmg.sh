@@ -4,18 +4,48 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$DIR")"
 VOL_NAME="DockFlow"
-RW_DMG="/tmp/DockFlow-rw.dmg"
+WORK_DIR="$(mktemp -d)"
+chmod 700 "$WORK_DIR"
+RW_DMG="$WORK_DIR/DockFlow-rw.dmg"
 OUT_DIR="${2:-${HOME}/Desktop}"
 mkdir -p "$OUT_DIR"
-FINAL_DMG="${OUT_DIR}/DockFlow-Installer.dmg"
-FINAL_SHA="${FINAL_DMG}.sha256"
 MOUNT_DIR="/Volumes/$VOL_NAME"
-BUNDLE_STAGE="/tmp/DockFlow-build.app"
+BUNDLE_STAGE="$WORK_DIR/DockFlow-build.app"
 BUNDLE_ID="com.dockflow.app"
+
+SIGN_DIR="${DOCKFLOW_SIGNING_DIR:-$HOME/.dockflow-signing}"
+KC="$SIGN_DIR/dockflow-signing.keychain-db"
+WORK_KC="$WORK_DIR/dockflow-signing.keychain-db"
+CERT_FILE="$SIGN_DIR/dockflow-release-2026.crt"
+KEYCHAIN_PW_FILE="$SIGN_DIR/keychain-password"
+OLD_KEYCHAINS=()
+DID_MODIFY_KEYCHAINS=0
+UNLOCKED_KC=0
+
+cleanup() {
+    hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
+    if [ "$UNLOCKED_KC" -eq 1 ] && [ -f "$WORK_KC" ]; then
+        security lock-keychain "$WORK_KC" >/dev/null 2>&1 || true
+    fi
+    if [ "$DID_MODIFY_KEYCHAINS" -eq 1 ] && [ "${#OLD_KEYCHAINS[@]}" -gt 0 ]; then
+        security list-keychains -d user -s "${OLD_KEYCHAINS[@]}" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT INT TERM
+
+if [ -f "$KC" ]; then
+    FINAL_DMG="${OUT_DIR}/DockFlow-Installer.dmg"
+elif [ "${ALLOW_ADHOC:-0}" = "1" ]; then
+    FINAL_DMG="${OUT_DIR}/DockFlow-AdHoc-DEV.dmg"
+else
+    FINAL_DMG="${OUT_DIR}/DockFlow-Installer.dmg"
+fi
+FINAL_SHA="${FINAL_DMG}.sha256"
 
 APP_SRC="${1:-}"
 if [ -z "$APP_SRC" ]; then
-    echo "0. Compiling DockFlow.app (arm64, macOS 14.0+)..."
+    echo "0. Compiling Universal 2 DockFlow.app (arm64 + x86_64, macOS 14.0+)..."
     rm -rf "$BUNDLE_STAGE"
     mkdir -p "$BUNDLE_STAGE/Contents/MacOS" "$BUNDLE_STAGE/Contents/Resources"
 
@@ -30,6 +60,7 @@ if [ -z "$APP_SRC" ]; then
         "$PROJECT_DIR/DockMinimizer/Services/WindowMinimizer.swift"
         "$PROJECT_DIR/DockMinimizer/Services/AutoQuitter.swift"
         "$PROJECT_DIR/DockMinimizer/Services/ScreenCaptureClipboardService.swift"
+        "$PROJECT_DIR/DockMinimizer/Services/TrustVerification.swift"
         "$PROJECT_DIR/DockMinimizer/Services/UpdateService.swift"
         "$PROJECT_DIR/DockMinimizer/Services/DockMonitor.swift"
         "$PROJECT_DIR/DockMinimizer/Views/UpdateWindow.swift"
@@ -37,11 +68,28 @@ if [ -z "$APP_SRC" ]; then
         "$PROJECT_DIR/DockMinimizer/DockMinimizerApp.swift"
     )
 
+    ARM64_BIN="$WORK_DIR/DockFlow-arm64"
+    X86_BIN="$WORK_DIR/DockFlow-x86_64"
+
     swiftc "${SWIFT_FILES[@]}" \
-        -o "$BUNDLE_STAGE/Contents/MacOS/DockFlow" \
+        -o "$ARM64_BIN" \
         -parse-as-library \
         -target arm64-apple-macos14.0 \
         -O
+
+    swiftc "${SWIFT_FILES[@]}" \
+        -o "$X86_BIN" \
+        -parse-as-library \
+        -target x86_64-apple-macos14.0 \
+        -O
+
+    /usr/bin/lipo -create "$ARM64_BIN" "$X86_BIN" -output "$BUNDLE_STAGE/Contents/MacOS/DockFlow"
+    BUILT_ARCHS="$(/usr/bin/lipo -archs "$BUNDLE_STAGE/Contents/MacOS/DockFlow")"
+    echo "   Universal binary architectures: $BUILT_ARCHS"
+    if ! grep -q "arm64" <<< "$BUILT_ARCHS" || ! grep -q "x86_64" <<< "$BUILT_ARCHS"; then
+        echo "❌ ERROR: Expected Universal 2 binary (arm64 + x86_64), got: $BUILT_ARCHS" >&2
+        exit 1
+    fi
 
     cp "$PROJECT_DIR/DockMinimizer/Info.plist" "$BUNDLE_STAGE/Contents/Info.plist"
     cp -R "$PROJECT_DIR/DockMinimizer/Resources/"* "$BUNDLE_STAGE/Contents/Resources/"
@@ -53,12 +101,68 @@ hdiutil detach "$MOUNT_DIR" 2>/dev/null || true
 rm -f "$RW_DMG" "$FINAL_DMG" "$FINAL_SHA"
 
 echo "1. Signing app bundle ($APP_SRC)..."
-if security find-identity -v -p codesigning | grep -q '"DockFlow"'; then
-    codesign --force --deep -o runtime -s "DockFlow" -r="designated => identifier \"$BUNDLE_ID\"" "$APP_SRC"
-else
+RELEASE_REQ=""
+if [ -f "$KC" ]; then
+    if [ ! -f "$CERT_FILE" ] || [ ! -f "$KEYCHAIN_PW_FILE" ]; then
+        echo "❌ ERROR: Signing directory $SIGN_DIR is missing certificate or keychain password." >&2
+        exit 1
+    fi
+    REPO_CERT="$PROJECT_DIR/scripts/certs/dockflow-release-2026.crt"
+    if [ ! -f "$REPO_CERT" ] || ! cmp -s "$CERT_FILE" "$REPO_CERT"; then
+        echo "❌ ERROR: $CERT_FILE does not match committed $REPO_CERT." >&2
+        exit 1
+    fi
+    LEAF_SHA1=$(/usr/bin/openssl x509 -in "$CERT_FILE" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+    if [[ ! "$LEAF_SHA1" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "❌ ERROR: Invalid certificate SHA-1 fingerprint: $LEAF_SHA1" >&2
+        exit 1
+    fi
+    LEAF_SHA1_UPPER=$(echo "$LEAF_SHA1" | tr 'a-f' 'A-F')
+
+    # Strictly match exactly ONE uncommented declaration in TrustVerification.swift
+    ACTIVE_PINS=$(/usr/bin/sed -nE 's/^[[:space:]]*static[[:space:]]+let[[:space:]]+trustedLeafCertificateSHA1[[:space:]]*=[[:space:]]*"([0-9a-fA-F]{40})".*/\1/p' "$PROJECT_DIR/DockMinimizer/Services/TrustVerification.swift" | tr 'A-F' 'a-f')
+    PIN_COUNT=$(printf '%s\n' "$ACTIVE_PINS" | grep -cE '^[0-9a-f]{40}$' || true)
+    if [ "$PIN_COUNT" -ne 1 ] || [ "$ACTIVE_PINS" != "$LEAF_SHA1" ]; then
+        echo "❌ ERROR: Expected exactly 1 active trustedLeafCertificateSHA1 matching $LEAF_SHA1 in TrustVerification.swift (found count=$PIN_COUNT)." >&2
+        exit 1
+    fi
+    RELEASE_REQ="identifier \"$BUNDLE_ID\" and certificate leaf = H\"$LEAF_SHA1\""
+
+    # Copy keychain into private 0700 WORK_DIR so the original stays locked and avoids stale securityd path cache
+    cp "$KC" "$WORK_KC"
+    chmod 600 "$WORK_KC"
+    # Unlock via stdin so the keychain password is never passed on argv
+    printf 'unlock-keychain -p "%s" "%s"\n' "$(cat "$KEYCHAIN_PW_FILE")" "$WORK_KC" | security -i >/dev/null
+    UNLOCKED_KC=1
+
+    if ! codesign --force --deep -o runtime --keychain "$WORK_KC" -s "$LEAF_SHA1_UPPER" -r="designated => $RELEASE_REQ" "$APP_SRC"; then
+        echo "Retrying codesign after temporarily adding $WORK_KC to user keychain search list..."
+        OLD_KEYCHAINS=()
+        while IFS= read -r line; do
+            cleaned=$(echo "$line" | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
+            if [ -n "$cleaned" ]; then
+                OLD_KEYCHAINS+=("$cleaned")
+            fi
+        done < <(security list-keychains -d user)
+        DID_MODIFY_KEYCHAINS=1
+        security list-keychains -d user -s "$WORK_KC" ${OLD_KEYCHAINS[@]+"${OLD_KEYCHAINS[@]}"}
+        codesign --force --deep -o runtime --keychain "$WORK_KC" -s "$LEAF_SHA1_UPPER" -r="designated => $RELEASE_REQ" "$APP_SRC"
+    fi
+    codesign --verify --deep --strict --all-architectures -R="$RELEASE_REQ" "$APP_SRC"
+    SIGN_VERBOSE="$(codesign -dvvv "$APP_SRC" 2>&1)"
+    if ! grep -qE 'flags=.*\(runtime\)' <<< "$SIGN_VERBOSE"; then
+        echo "❌ ERROR: Hardened Runtime flag missing on signed bundle $APP_SRC" >&2
+        exit 1
+    fi
+elif [ "${ALLOW_ADHOC:-0}" = "1" ]; then
+    echo "⚠️  WARNING: Signing with ad-hoc identity (ALLOW_ADHOC=1) -> $FINAL_DMG. Builds signed this way will be REJECTED by OTA certificate pinning!" >&2
     codesign --force --deep -s - -r="designated => identifier \"$BUNDLE_ID\"" "$APP_SRC"
+    codesign --verify --deep --strict "$APP_SRC"
+else
+    echo "❌ ERROR: Signing keychain not found at $KC; see ~/.dockflow-signing/README.txt (or set ALLOW_ADHOC=1 for local dev builds)." >&2
+    exit 1
 fi
-codesign --verify --deep --strict "$APP_SRC"
+codesign -d -r- "$APP_SRC"
 
 echo "2. Creating read-write DMG image..."
 hdiutil create -size 40m -volname "$VOL_NAME" -fs HFS+ -ov "$RW_DMG" >/dev/null
@@ -71,10 +175,16 @@ echo "4. Copying app and assets..."
 mkdir -p "$MOUNT_DIR/.background"
 if [ -f "$PROJECT_DIR/scripts/assets/dmg_background.png" ]; then
     cp "$PROJECT_DIR/scripts/assets/dmg_background.png" "$MOUNT_DIR/.background/background.png"
-elif [ -f "/tmp/dmg_background.png" ]; then
-    cp /tmp/dmg_background.png "$MOUNT_DIR/.background/background.png"
 fi
-cp -R "$APP_SRC" "$MOUNT_DIR/DockFlow.app"
+/usr/bin/ditto "$APP_SRC" "$MOUNT_DIR/DockFlow.app"
+if [ -n "$RELEASE_REQ" ]; then
+    codesign --verify --deep --strict --all-architectures -R="$RELEASE_REQ" "$MOUNT_DIR/DockFlow.app"
+    MOUNT_SIGN_VERBOSE="$(codesign -dvvv "$MOUNT_DIR/DockFlow.app" 2>&1)"
+    if ! grep -qE 'flags=.*\(runtime\)' <<< "$MOUNT_SIGN_VERBOSE"; then
+        echo "❌ ERROR: Hardened Runtime flag missing after copy to DMG" >&2
+        exit 1
+    fi
+fi
 ln -s /Applications "$MOUNT_DIR/Applications"
 
 echo "5. Setting window layout via Finder..."

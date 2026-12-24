@@ -32,6 +32,28 @@ private func globalEventCallback(
 final class DockMonitor: ObservableObject {
     static let shared = DockMonitor()
 
+    private enum PendingLeftGesture {
+        case dockFrontmost(tile: DockTileInfo, app: NSRunningApplication, downLocation: CGPoint, downTimeNs: UInt64)
+        case dockAllMinimizedMulti(tile: DockTileInfo, app: NSRunningApplication, downLocation: CGPoint, downTimeNs: UInt64)
+        case browserCloseButton(pid: pid_t, app: NSRunningApplication, targetWindow: AXUIElement, knownWindowIDs: Set<CGWindowID>, downLocation: CGPoint, downTimeNs: UInt64)
+
+        var downLocation: CGPoint {
+            switch self {
+            case .dockFrontmost(_, _, let loc, _),
+                 .dockAllMinimizedMulti(_, _, let loc, _),
+                 .browserCloseButton(_, _, _, _, let loc, _):
+                return loc
+            }
+        }
+
+        var isDockGesture: Bool {
+            switch self {
+            case .dockFrontmost, .dockAllMinimizedMulti: return true
+            case .browserCloseButton: return false
+            }
+        }
+    }
+
     private struct TapState {
         var eventTap: CFMachPort?
         var runLoopSource: CFRunLoopSource?
@@ -39,6 +61,7 @@ final class DockMonitor: ObservableObject {
         var isStartingTap: Bool = false
         var suppressedLeftUpUntilNs: UInt64 = 0
         var suppressedOtherUpUntilNs: UInt64 = 0
+        var pendingLeftGesture: PendingLeftGesture? = nil
         var genieMinimizeEnabled: Bool = true
         var quitOnCloseButton: Bool = true
         var middleClickAction: String = "newWindow"
@@ -148,11 +171,27 @@ final class DockMonitor: ObservableObject {
     }
 
     func reenableTap() {
-        tapLock.withLock { state in
-            guard !state.isPaused else { return }
+        let shouldStart = tapLock.withLock { state -> Bool in
+            guard !state.isPaused else { return false }
             if let tap = state.eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
+                return false
             }
+            return !state.isStartingTap
+        }
+        if shouldStart && AXIsProcessTrusted() {
+            tryStartEventTap()
+        }
+    }
+
+    /// Forces a fresh Accessibility polling cycle after `tccutil reset Accessibility`.
+    func handlePostTCCReset() {
+        stopEventTap()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lastPermissionState = false
+            self.isFullyFunctional = false
+            self.adjustTimerInterval()
         }
     }
 
@@ -214,8 +253,9 @@ final class DockMonitor: ObservableObject {
     private func adjustTimerInterval() {
         permissionCheckTimer?.invalidate()
         permissionCheckTimer = nil
-        // Zero periodic background polling once Accessibility is trusted; DistributedNotificationCenter handles changes.
-        guard !lastPermissionState else { return }
+        let hasActiveTap = tapLock.withLock { $0.eventTap != nil || $0.isStartingTap }
+        // Zero periodic background polling once Accessibility is trusted AND the event tap is active.
+        guard !(lastPermissionState && hasActiveTap) else { return }
 
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
             self?.checkPermissionState()
@@ -281,6 +321,7 @@ final class DockMonitor: ObservableObject {
 
             let eventMask =
                 (1 << CGEventType.leftMouseDown.rawValue) |
+                (1 << CGEventType.leftMouseDragged.rawValue) |
                 (1 << CGEventType.leftMouseUp.rawValue) |
                 (1 << CGEventType.otherMouseDown.rawValue) |
                 (1 << CGEventType.otherMouseUp.rawValue)
@@ -296,6 +337,10 @@ final class DockMonitor: ObservableObject {
             ) else {
                 self.tapLock.withLock { $0.isStartingTap = false }
                 LogService.shared.log(level: .error, category: "DockMonitor", message: "Failed to create CGEventTap")
+                DispatchQueue.main.async { [weak self] in
+                    self?.isFullyFunctional = false
+                    self?.adjustTimerInterval()
+                }
                 return
             }
 
@@ -331,15 +376,34 @@ final class DockMonitor: ObservableObject {
     func handleEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Bool {
         let now = DispatchTime.now().uptimeNanoseconds
 
-        if type == .leftMouseUp {
-            return tapLock.withLock { state in
-                if state.suppressedLeftUpUntilNs != 0 && now <= state.suppressedLeftUpUntilNs {
-                    state.suppressedLeftUpUntilNs = 0
-                    return true
+        if type == .leftMouseDragged {
+            let loc = event.location
+            tapLock.withLock { state in
+                guard let pending = state.pendingLeftGesture, pending.isDockGesture else { return }
+                let down = pending.downLocation
+                if hypot(loc.x - down.x, loc.y - down.y) > 6.0 {
+                    // User started dragging the Dock icon -> cancel pending minimize/restore completely.
+                    state.pendingLeftGesture = nil
                 }
+            }
+            return false
+        }
+
+        if type == .leftMouseUp {
+            let (shouldSuppressLegacy, pending) = tapLock.withLock { state -> (Bool, PendingLeftGesture?) in
+                let suppress = state.suppressedLeftUpUntilNs != 0 && now <= state.suppressedLeftUpUntilNs
                 state.suppressedLeftUpUntilNs = 0
+                let g = state.pendingLeftGesture
+                state.pendingLeftGesture = nil
+                return (suppress, g)
+            }
+            if shouldSuppressLegacy {
+                return true
+            }
+            guard let pending, !PauseManager.shared.isPausedNow else {
                 return false
             }
+            return autoreleasepool { handleLeftMouseUp(pending: pending, location: event.location, now: now) }
         }
 
         if type == .otherMouseUp {
@@ -356,6 +420,7 @@ final class DockMonitor: ObservableObject {
         }
 
         if PauseManager.shared.isPausedNow {
+            tapLock.withLock { $0.pendingLeftGesture = nil }
             return false
         }
 
@@ -371,31 +436,45 @@ final class DockMonitor: ObservableObject {
 
         guard type == .leftMouseDown else { return false }
 
-        let consumed = autoreleasepool { handleLeftMouseDown(location: event.location) }
+        // Always pass modifier clicks (Control+Click menu, Cmd+Click reveal, Opt+Click hide, Shift+Click) straight to macOS.
+        let blockedModifiers: CGEventFlags = [.maskControl, .maskCommand, .maskAlternate, .maskShift]
+        if !event.flags.intersection(blockedModifiers).isEmpty {
+            tapLock.withLock { $0.pendingLeftGesture = nil }
+            return false
+        }
+
+        let consumed = autoreleasepool { handleLeftMouseDown(location: event.location, now: now) }
         if consumed {
             tapLock.withLock { $0.suppressedLeftUpUntilNs = now &+ 2_000_000_000 }
         }
         return consumed
     }
 
-    private func handleLeftMouseDown(location: CGPoint) -> Bool {
+    private func handleLeftMouseDown(location: CGPoint, now: UInt64) -> Bool {
+        tapLock.withLock { $0.pendingLeftGesture = nil }
+
         let (genieEnabled, quitOnClose) = tapLock.withLock {
             ($0.genieMinimizeEnabled, $0.quitOnCloseButton)
         }
 
-        // 1. Dock icon click -> Genie minimize/restore if enabled and frontmost
+        // 1. Dock icon click -> defer action to leftMouseUp so drag-reordering, click-and-hold menu & Force Click stay native.
         if genieEnabled, let dockItem = DockGeometryService.shared.itemAt(location) {
             if let frontApp = NSWorkspace.shared.frontmostApplication,
                doesDockItem(dockItem, match: frontApp) {
-                LogService.shared.log(category: "DockMonitor", message: "Dock click on frontmost app: \(dockItem.title)")
-                return WindowMinimizer.shared.toggleMinimization(app: frontApp)
-            }
-            if dockItem.isRunning, let targetApp = findRunningApp(for: dockItem) {
-                if WindowMinimizer.shared.restoreAllIfAllMinimizedMultiWindow(app: targetApp) {
-                    return true
+                if WindowMinimizer.shared.shouldInterceptFrontmostDockClick(app: frontApp) {
+                    tapLock.withLock {
+                        $0.pendingLeftGesture = .dockFrontmost(tile: dockItem, app: frontApp, downLocation: location, downTimeNs: now)
+                    }
                 }
+                return false
             }
-            // If click landed on a non-frontmost Dock tile, let Dock handle activation normally
+            if dockItem.isRunning, let targetApp = findRunningApp(for: dockItem),
+               WindowMinimizer.shared.isAllMinimizedMultiWindow(app: targetApp) {
+                tapLock.withLock {
+                    $0.pendingLeftGesture = .dockAllMinimizedMulti(tile: dockItem, app: targetApp, downLocation: location, downTimeNs: now)
+                }
+                return false
+            }
             return false
         }
 
@@ -404,7 +483,69 @@ final class DockMonitor: ObservableObject {
             return false
         }
 
-        return handleCloseButtonClick(at: location)
+        return handleCloseButtonClick(at: location, now: now)
+    }
+
+    private func handleLeftMouseUp(pending: PendingLeftGesture, location: CGPoint, now: UInt64) -> Bool {
+        let maxClickDurationNs: UInt64 = 380_000_000 // 380ms: longer presses are Click-and-Hold / Force Click
+        let maxClickDrift: CGFloat = 6.0
+
+        switch pending {
+        case .dockFrontmost(let tile, let app, let downLoc, let downTimeNs):
+            guard now &- downTimeNs <= maxClickDurationNs,
+                  hypot(location.x - downLoc.x, location.y - downLoc.y) <= maxClickDrift else {
+                return false
+            }
+            LogService.shared.log(category: "DockMonitor", message: "Dock click-up on frontmost app: \(tile.title)")
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.015) {
+                guard !PauseManager.shared.isPausedNow else { return }
+                _ = WindowMinimizer.shared.toggleMinimization(app: app)
+            }
+            // Let Dock finish its own mouseUp tracking cleanly without stuck highlight.
+            return false
+
+        case .dockAllMinimizedMulti(let tile, let app, let downLoc, let downTimeNs):
+            guard now &- downTimeNs <= maxClickDurationNs,
+                  hypot(location.x - downLoc.x, location.y - downLoc.y) <= maxClickDrift else {
+                return false
+            }
+            LogService.shared.log(category: "DockMonitor", message: "Dock click-up restoring multi-window app: \(tile.title)")
+            // Let Dock natively activate the app on macOS 14/15 and unminimize the first window, then restore the rest.
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.06) {
+                guard !PauseManager.shared.isPausedNow else { return }
+                WindowMinimizer.shared.restoreRemainingMinimizedWindows(for: app)
+            }
+            return false
+
+        case .browserCloseButton(let pid, let app, let targetWindow, let knownWindowIDs, let downLoc, _):
+            // Cancel if the user dragged the pointer off the close button before releasing.
+            var hitElem: AXUIElement?
+            let hitStatus = AXUIElementCopyElementAtPosition(systemWideElement, Float(location.x), Float(location.y), &hitElem)
+            if hitStatus == .success, let element = hitElem {
+                AXHelper.setTimeout(element, AXHelper.defaultTimeout)
+                var hitPID: pid_t = 0
+                guard AXHelper.copyString(element, kAXSubroleAttribute as String) == (kAXCloseButtonSubrole as String),
+                      AXUIElementGetPid(element, &hitPID) == .success,
+                      hitPID == pid else {
+                    return false
+                }
+            } else if hypot(location.x - downLoc.x, location.y - downLoc.y) > 8.0 {
+                // AX lookup failed and pointer moved -> treat as drag-off cancel.
+                return false
+            }
+            guard !WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: targetWindow),
+                  !WindowClassifier.hasActivePictureInPicture(for: app),
+                  !WindowClassifier.hasWindowsOnOtherSpaces(for: pid, excludingWindowIDs: knownWindowIDs) else {
+                return false
+            }
+            let appName = app.localizedName ?? (app.bundleIdentifier ?? "Browser")
+            LogService.shared.log(category: "CloseButton", message: "Closing last window of browser \(appName) (PID: \(pid)) on mouseUp via ⌘Q")
+            HapticFeedbackService.shared.playTap()
+            DispatchQueue.main.async {
+                app.terminate()
+            }
+            return true
+        }
     }
 
     // MARK: - App Identity Matching (Strict URL / BundleID)
@@ -476,7 +617,7 @@ final class DockMonitor: ObservableObject {
 
     // MARK: - Close Button Handling
 
-    private func handleCloseButtonClick(at location: CGPoint) -> Bool {
+    private func handleCloseButtonClick(at location: CGPoint, now: UInt64) -> Bool {
         var hitElem: AXUIElement?
         guard AXUIElementCopyElementAtPosition(systemWideElement, Float(location.x), Float(location.y), &hitElem) == .success,
               let element = hitElem else {
@@ -509,20 +650,35 @@ final class DockMonitor: ObservableObject {
             return false
         }
 
+        let knownIDs = Set(classified.compactMap { $0.windowID })
+        let hasOtherSpaces = WindowClassifier.hasWindowsOnOtherSpaces(for: pid, excludingWindowIDs: knownIDs)
+        let hasActivePiP = WindowClassifier.hasActivePictureInPicture(for: app)
+        let hasAuxOrModal = WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: targetWindow)
+
+        // Never kill (or arm AutoQuitter for!) an app with active PiP, auxiliary windows, or windows on another Space.
+        if hasOtherSpaces || hasActivePiP || hasAuxOrModal {
+            LogService.shared.log(category: "CloseButton", message: "Skipping close-to-quit for PID \(pid): aux=\(hasAuxOrModal), pip=\(hasActivePiP), otherSpaces=\(hasOtherSpaces)")
+            return false
+        }
+
         let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")
 
-        // Pre-close termination ONLY for explicit browser allowlist on their sole top-level window
-        // when no auxiliary windows (PiP, DevTools, downloads) or modal sheets are present.
+        // Defer browser last-window quit to leftMouseUp so dragging off the red button cancels natively.
         if AppPolicy.isSessionPreservingBrowser(bundleIdentifier: app.bundleIdentifier),
            classified.count == 1,
-           CFEqual(classified[0].element, targetWindow),
-           !WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: targetWindow) {
-            LogService.shared.log(category: "CloseButton", message: "Closing last window of browser \(appName) (PID: \(pid)) via ⌘Q to preserve session")
-            HapticFeedbackService.shared.playTap()
-            DispatchQueue.main.async {
-                app.terminate()
+           CFEqual(classified[0].element, targetWindow) {
+            let targetPID = pid
+            tapLock.withLock {
+                $0.pendingLeftGesture = .browserCloseButton(
+                    pid: targetPID,
+                    app: app,
+                    targetWindow: targetWindow,
+                    knownWindowIDs: knownIDs,
+                    downLocation: location,
+                    downTimeNs: now
+                )
             }
-            return true
+            return false
         }
 
         // For all non-browser apps (or browsers with 2+ windows), let macOS handle windowShouldClose
@@ -549,7 +705,9 @@ final class DockMonitor: ObservableObject {
         switch actionRaw {
         case "newWindow":
             if let app = targetApp {
-                triggerNewWindow(for: app)
+                DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                    self?.triggerNewWindow(for: app)
+                }
                 HapticFeedbackService.shared.playTap()
                 return true
             } else if let url = dockItem.url {
@@ -564,7 +722,8 @@ final class DockMonitor: ObservableObject {
             return false
 
         case "quitApp":
-            if let app = targetApp, !AppPolicy.isQuitExcluded(app: app) {
+            // Explicit middle-click Quit ignores user close-button exclusions & menu-bar protection (still protects Finder/Dock/DockFlow).
+            if let app = targetApp, !AppPolicy.isQuitExcluded(app: app, includeUserAndMenuBarExclusions: false) {
                 HapticFeedbackService.shared.playTap()
                 DispatchQueue.main.async {
                     app.terminate()
@@ -591,55 +750,63 @@ final class DockMonitor: ObservableObject {
     private func triggerNewWindow(for app: NSRunningApplication) {
         let pid = app.processIdentifier
         if tryPressNewWindowMenuItem(pid: pid) {
+            WindowMinimizer.activateAppReliably(app)
             return
         }
 
-        DispatchQueue.main.async {
-            app.activate()
-        }
+        WindowMinimizer.activateAppReliably(app)
 
         let keyCode = tapLock.withLock { $0.newWindowKeyCode }
 
         // Wait up to 400ms for activation before posting layout-aware ⌘N directly to target PID
-        DispatchQueue.global(qos: .userInteractive).async {
-            let deadline = Date().addingTimeInterval(0.4)
-            while Date() < deadline {
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-                    break
-                }
-                Thread.sleep(forTimeInterval: 0.02)
+        let deadline = Date().addingTimeInterval(0.4)
+        while Date() < deadline {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                break
             }
-
-            guard let src = CGEventSource(stateID: .hidSystemState),
-                  let keyDown = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true),
-                  let keyUp = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) else {
-                return
-            }
-            keyDown.flags = .maskCommand
-            keyUp.flags = .maskCommand
-            keyDown.postToPid(pid)
-            keyUp.postToPid(pid)
+            Thread.sleep(forTimeInterval: 0.02)
         }
+
+        // Use isolated .privateState so physically held Shift/CapsLock/Option never leak into ⌘N.
+        guard let src = CGEventSource(stateID: .privateState),
+              let keyDown = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: false) else {
+            return
+        }
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        keyDown.postToPid(pid)
+        keyUp.postToPid(pid)
     }
 
     private func tryPressNewWindowMenuItem(pid: pid_t) -> Bool {
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ 250_000_000 // 250ms total budget
         let axApp = AXUIElementCreateApplication(pid)
         AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
-        guard let menuBar = AXHelper.copyValue(axApp, kAXMenuBarAttribute as String),
-              let menuBarItems = AXHelper.copyValue(menuBar as! AXUIElement, kAXChildrenAttribute as String) as? [AXUIElement] else {
+        guard let menuBar = AXHelper.asElement(AXHelper.copyValue(axApp, kAXMenuBarAttribute as String)) else {
+            return false
+        }
+        AXHelper.setTimeout(menuBar, AXHelper.defaultTimeout)
+        guard let menuBarItems = AXHelper.copyValue(menuBar, kAXChildrenAttribute as String) as? [AXUIElement] else {
             return false
         }
 
         // Scan first 4 top-level menus (Apple, App, File, ...) for a direct ⌘N menu item
         for topItem in menuBarItems.prefix(4) {
+            if DispatchTime.now().uptimeNanoseconds > deadline { return false }
+            AXHelper.setTimeout(topItem, AXHelper.defaultTimeout)
             guard let menus = AXHelper.copyValue(topItem, kAXChildrenAttribute as String) as? [AXUIElement] else {
                 continue
             }
             for menu in menus {
+                if DispatchTime.now().uptimeNanoseconds > deadline { return false }
+                AXHelper.setTimeout(menu, AXHelper.defaultTimeout)
                 guard let entries = AXHelper.copyValue(menu, kAXChildrenAttribute as String) as? [AXUIElement] else {
                     continue
                 }
                 for entry in entries {
+                    if DispatchTime.now().uptimeNanoseconds > deadline { return false }
+                    AXHelper.setTimeout(entry, AXHelper.defaultTimeout)
                     let cmdChar = AXHelper.copyString(entry, kAXMenuItemCmdCharAttribute as String)
                     let cmdMod = (AXHelper.copyValue(entry, kAXMenuItemCmdModifiersAttribute as String) as? NSNumber)?.intValue ?? 0
                     if cmdChar?.uppercased() == "N" && cmdMod == 0 {
@@ -675,7 +842,7 @@ final class DockMonitor: ObservableObject {
                 keyboardLayout,
                 UInt16(keyCode),
                 UInt16(kUCKeyActionDown),
-                0,
+                UInt32(cmdKey >> 8),
                 UInt32(LMGetKbdType()),
                 OptionBits(kUCKeyTranslateNoDeadKeysBit),
                 &deadKeyState,
