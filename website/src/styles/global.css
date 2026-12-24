@@ -65,8 +65,7 @@ button {
   inset: 0;
   background-image: radial-gradient(var(--bg-grid-dot) 1px, transparent 1px);
   background-size: 28px 28px;
-  mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, #000 30%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 45%, #000 30%, transparent 100%);
+  opacity: 0.72;
 }
 
 .stage-poster {
@@ -134,7 +133,7 @@ button {
 }
 
 /* ==========================================================================
-   FROSTED BLUR ZONES FOR LARGE TEXT BLOCKS (READABILITY + MACOS 18px RADII)
+   FROSTED BLUR ZONES FOR LARGE TEXT BLOCKS (FAST 6px KERNEL + PERF-LITE FALLBACK)
    ========================================================================== */
 .text-blur-zone {
   padding: 28px 30px;
@@ -142,9 +141,45 @@ button {
   background: var(--bg-text-blur);
   border: 1px solid var(--line-subtle);
   box-shadow: var(--shadow-blur);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   transition: background-color 0.35s ease, border-color 0.35s ease;
+}
+
+/* Auto-enabled on Windows/Linux iGPUs, AMD Mesa/Intel UHD, or if live FPS drops:
+   eliminates expensive per-frame Skia backdrop readbacks over WebGL */
+html.perf-lite .text-blur-zone,
+html.perf-lite .top-nav__inner,
+html.perf-lite .mobile-nav-drawer,
+html.perf-lite .dock-hotspot-pill,
+html.perf-lite .stage-hud-strip,
+html.perf-lite .monolith-inspect-pill {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html.perf-lite .text-blur-zone {
+  background: rgba(255, 255, 255, 0.94);
+}
+
+html.perf-lite[data-theme='dark'] .text-blur-zone {
+  background: rgba(18, 18, 21, 0.93);
+}
+
+html.perf-lite .top-nav__inner,
+html.perf-lite .mobile-nav-drawer,
+html.perf-lite .dock-hotspot-pill,
+html.perf-lite .stage-hud-strip,
+html.perf-lite .monolith-inspect-pill {
+  background: rgba(255, 255, 255, 0.95);
+}
+
+html.perf-lite[data-theme='dark'] .top-nav__inner,
+html.perf-lite[data-theme='dark'] .mobile-nav-drawer,
+html.perf-lite[data-theme='dark'] .dock-hotspot-pill,
+html.perf-lite[data-theme='dark'] .stage-hud-strip,
+html.perf-lite[data-theme='dark'] .monolith-inspect-pill {
+  background: rgba(20, 20, 24, 0.94);
 }
 
 /* ==========================================================================
@@ -173,8 +208,8 @@ button {
   background: var(--bg-nav);
   border: 1px solid var(--line-subtle);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
   transition: background-color 0.35s ease, border-color 0.35s ease;
 }

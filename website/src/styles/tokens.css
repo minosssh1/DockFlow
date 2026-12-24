@@ -7,8 +7,8 @@
   --bg-canvas-outer: #ececef;
   --bg-surface: #ffffff;
   --bg-subtle: #ebecef;
-  --bg-nav: rgba(255, 255, 255, 0.84);
-  --bg-text-blur: rgba(255, 255, 255, 0.74);
+  --bg-nav: rgba(255, 255, 255, 0.88);
+  --bg-text-blur: rgba(255, 255, 255, 0.84);
   --bg-grid-dot: rgba(17, 17, 19, 0.08);
   --bg-interface-section: #ffffff;
 
@@ -58,8 +58,8 @@
   --bg-canvas-outer: #09090b;
   --bg-surface: #141417;
   --bg-subtle: #1c1c20;
-  --bg-nav: rgba(20, 20, 23, 0.80);
-  --bg-text-blur: rgba(18, 18, 21, 0.72);
+  --bg-nav: rgba(20, 20, 23, 0.86);
+  --bg-text-blur: rgba(18, 18, 21, 0.84);
   --bg-grid-dot: rgba(244, 244, 245, 0.07);
   --bg-interface-section: #101013;
 
