@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light dark;
+
+  /* Light Theme — Cal.com crisp neutral architectural palette */
+  --bg-canvas: #f4f4f5;
+  --bg-canvas-inner: #ffffff;
+  --bg-canvas-outer: #ececef;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ebecef;
+  --bg-nav: rgba(255, 255, 255, 0.84);
+  --bg-text-blur: rgba(255, 255, 255, 0.74);
+  --bg-grid-dot: rgba(17, 17, 19, 0.08);
+  --bg-interface-section: #ffffff;
+
+  /* High-contrast neutral charcoal ink */
+  --ink-primary: #111113;
+  --ink-secondary: #52525b;
+  --ink-muted: #71717a;
+  --ink-on-primary: #ffffff;
+  --ink-btn-meta: #d4d4d8;
+
+  /* Primary solid accent (neutral charcoal in light, crisp white in dark) */
+  --btn-primary-bg: #111113;
+  --btn-primary-hover: #27272a;
+  --btn-close-bg: #fff1f0;
+  --btn-close-fg: #991b1b;
+  --btn-close-border: #fecaca;
+  --status-active-text: #15803d;
+
+  /* Hairlines & contact shadows */
+  --line-subtle: #e4e4e7;
+  --line-strong: #d4d4d8;
+  --line-active: #18181b;
+  --shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04), 0 12px 32px rgba(17, 17, 19, 0.06);
+  --shadow-blur: 0 2px 12px rgba(17, 17, 19, 0.04), 0 16px 40px rgba(17, 17, 19, 0.05);
+
+  /* Authentic macOS functional controls */
+  --mac-red: #ff5f56;
+  --mac-yellow: #ffbd2e;
+  --mac-green: #27c93f;
+
+  /* Typography */
+  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Layout & macOS corner radii (strictly 14–18px for all cards/squares) */
+  --container-max: 1320px;
+  --radius-sm: 14px;
+  --radius-md: 16px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+}
+
+/* Native Dark Theme — pure neutral graphite/charcoal (zero blue, zero brown) */
+[data-theme='dark'] {
+  --bg-canvas: #0c0c0e;
+  --bg-canvas-inner: #151518;
+  --bg-canvas-outer: #09090b;
+  --bg-surface: #141417;
+  --bg-subtle: #1c1c20;
+  --bg-nav: rgba(20, 20, 23, 0.80);
+  --bg-text-blur: rgba(18, 18, 21, 0.72);
+  --bg-grid-dot: rgba(244, 244, 245, 0.07);
+  --bg-interface-section: #101013;
+
+  --ink-primary: #f4f4f5;
+  --ink-secondary: #a1a1aa;
+  --ink-muted: #71717a;
+  --ink-on-primary: #111113;
+  --ink-btn-meta: #52525b;
+
+  --btn-primary-bg: #f4f4f5;
+  --btn-primary-hover: #ffffff;
+  --btn-close-bg: rgba(255, 95, 86, 0.14);
+  --btn-close-fg: #fecaca;
+  --btn-close-border: rgba(255, 95, 86, 0.36);
+  --status-active-text: #4ade80;
+
+  --line-subtle: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --line-active: #f4f4f5;
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.28), 0 18px 42px rgba(0, 0, 0, 0.38);
+  --shadow-blur: 0 4px 16px rgba(0, 0, 0, 0.28), 0 22px 48px rgba(0, 0, 0, 0.42);
+}

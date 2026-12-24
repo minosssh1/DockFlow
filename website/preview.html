@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DockFlow — Desktop Preview (1512 × 945)</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: #e0e0e0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #preview-shell {
+        position: relative;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #f4f4f5;
+        box-shadow:
+          0 28px 80px rgba(0, 0, 0, 0.16),
+          0 8px 24px rgba(0, 0, 0, 0.08),
+          0 0 0 1px rgba(0, 0, 0, 0.06);
+        flex-shrink: 0;
+      }
+
+      #preview-frame {
+        display: block;
+        width: 1512px;
+        height: 945px;
+        border: 0;
+        transform-origin: top left;
+        background: #f4f4f5;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="preview-shell">
+      <iframe
+        id="preview-frame"
+        src="./"
+        title="DockFlow Desktop Preview (1512 × 945)"
+        allow="clipboard-write"
+      ></iframe>
+    </div>
+
+    <script>
+      (function () {
+        const BASE_W = 1512;
+        const BASE_H = 945;
+        const MIN_PAD = 36;
+        const shell = document.getElementById('preview-shell');
+        const frame = document.getElementById('preview-frame');
+
+        function fit() {
+          const availW = Math.max(320, window.innerWidth - MIN_PAD * 2);
+          const availH = Math.max(240, window.innerHeight - MIN_PAD * 2);
+          const scale = Math.min(availW / BASE_W, availH / BASE_H, 1);
+          shell.style.width = Math.round(BASE_W * scale) + 'px';
+          shell.style.height = Math.round(BASE_H * scale) + 'px';
+          frame.style.transform = 'scale(' + scale + ')';
+        }
+
+        fit();
+        window.addEventListener('resize', fit, { passive: true });
+      })();
+    </script>
+  </body>
+</html>
