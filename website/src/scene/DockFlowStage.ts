@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { stageBridge, type DockHoverTooltip, type ResolvedTheme } from './stageBridge';
 import { assetUrl } from '../utils/assetUrl';
 
@@ -251,6 +255,9 @@ function isInteractiveDOMTarget(target: EventTarget | null): boolean {
 export class DockFlowStage {
   private canvas: HTMLCanvasElement;
   private renderer!: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private renderPass: RenderPass | null = null;
+  private smaaPass: SMAAPass | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private pmremGenerator!: THREE.PMREMGenerator;
@@ -340,7 +347,6 @@ export class DockFlowStage {
     Record<0 | 1 | 2 | 5, { docTop: number; left: number; width: number; height: number }>
   > = {};
   private slotCacheValid = false;
-  private lastStackedSlotSec: number = -1;
   private lastAppliedOffsetX = 99999;
   private lastAppliedOffsetY = 99999;
   private lastAppliedViewW = 0;
@@ -399,8 +405,8 @@ export class DockFlowStage {
     const rawDpr = window.devicePixelRatio || 1;
     const isPhone = window.innerWidth <= 768;
     const isUltra4K = window.innerWidth >= 2560 || window.innerHeight >= 1440;
-    // Full crisp Retina MSAA (2.0x on MacBooks/desktops, up to 2.5x on 3x phones, 1.75x on 4K high-Hz)
-    const maxDpr = isPhone ? 2.5 : isUltra4K && this.detectedHz >= 115 ? 1.75 : 2.0;
+    // Full native Retina resolution (up to 3.0x on 3x phones, 2.0x on MacBooks/desktops)
+    const maxDpr = isPhone ? 3.0 : isUltra4K && this.detectedHz >= 115 ? 1.75 : 2.0;
     return Math.min(rawDpr, maxDpr);
   }
 
@@ -549,6 +555,21 @@ export class DockFlowStage {
     renderer.toneMappingExposure = 1.02;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;
+
+    // WebGL2 4x Hardware MSAA + ACES ToneMapping (OutputPass) + Post-Tonemap SMAA
+    // Eliminates high-contrast white-on-black edge stair-stepping & specular aliasing!
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const isWebGL2 = renderer.capabilities.isWebGL2;
+    const rt = new THREE.WebGLRenderTarget(Math.round(w * dpr), Math.round(h * dpr), {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      samples: isWebGL2 ? 4 : 0,
+    });
+    const composer = new EffectComposer(renderer, rt);
+    composer.setPixelRatio(dpr);
+    composer.setSize(w, h);
+    this.composer = composer;
   }
 
   private initScene(): void {
@@ -578,6 +599,21 @@ export class DockFlowStage {
     this.camera.position.set(this.cur.camX, this.cur.camY, this.cur.camZ);
     this.camera.lookAt(this.cur.lookX, this.cur.lookY, this.cur.lookZ);
     this.scene.add(this.worldRoot);
+
+    if (this.composer) {
+      const renderPass = new RenderPass(this.scene, this.camera);
+      renderPass.clearColor = new THREE.Color(
+        stageBridge.state.theme === 'dark' ? 0x0c0c0e : 0xf4f4f5
+      );
+      renderPass.clearAlpha = 0;
+      const outputPass = new OutputPass();
+      const smaaPass = new SMAAPass();
+      this.composer.addPass(renderPass);
+      this.composer.addPass(outputPass);
+      this.composer.addPass(smaaPass);
+      this.renderPass = renderPass;
+      this.smaaPass = smaaPass;
+    }
 
     this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xa8a8b2, 0.72);
     this.scene.add(this.hemiLight);
@@ -770,12 +806,16 @@ export class DockFlowStage {
     }
 
     this.renderer.toneMappingExposure = isDark ? 0.96 : 1.02;
+    if (this.renderPass) {
+      this.renderPass.clearColor = new THREE.Color(isDark ? 0x0c0c0e : 0xf4f4f5);
+      this.renderPass.clearAlpha = 0;
+    }
     this.hemiLight.intensity = isDark ? 0.22 : 0.72;
     this.hemiLight.groundColor.setHex(isDark ? 0x09090b : 0xa8a8b2);
-    this.keyLight.intensity = isDark ? 2.55 : 2.25;
-    this.leftFillLight.intensity = isDark ? 0.42 : 0.78;
-    this.rimLight.intensity = isDark ? 2.2 : 1.25;
-    this.shadowFloorMat.opacity = isDark ? 0.55 : 0.16;
+    this.keyLight.intensity = isDark ? 2.4 : 2.25;
+    this.leftFillLight.intensity = isDark ? 0.46 : 0.78;
+    this.rimLight.intensity = isDark ? 1.85 : 1.25;
+    this.shadowFloorMat.opacity = isDark ? 0.52 : 0.16;
 
     const adjustGroup = (grp: THREE.Object3D | null) => {
       if (!grp) return;
@@ -792,23 +832,23 @@ export class DockFlowStage {
 
           if (isDark && !isChromatic) {
             if (lum < 0.25) {
-              // Deep rich anodized Space-Black (zero gray washout!)
-              m.color.setRGB(0.032, 0.033, 0.038);
-              m.roughness = 0.22;
-              m.metalness = 0.48;
-              m.envMapIntensity = 1.35;
+              // Deep rich anodized Space-Black with smooth anti-aliased bevel sheen
+              m.color.setRGB(0.036, 0.037, 0.043);
+              m.roughness = 0.28;
+              m.metalness = 0.42;
+              m.envMapIntensity = 1.15;
             } else if (lum < 0.78) {
-              // Crisp dark brushed titanium accent
-              m.color.setRGB(0.14, 0.145, 0.16);
-              m.roughness = 0.24;
-              m.metalness = 0.86;
-              m.envMapIntensity = 1.45;
+              // Crisp dark brushed titanium accent (controlled specular prevents edge shimmer)
+              m.color.setRGB(0.15, 0.155, 0.17);
+              m.roughness = 0.30;
+              m.metalness = 0.76;
+              m.envMapIntensity = 1.2;
             } else {
               // Crisp bright studio alabaster contrast face
-              m.color.setRGB(0.86, 0.86, 0.88);
-              m.roughness = 0.28;
-              m.metalness = 0.06;
-              m.envMapIntensity = 0.85;
+              m.color.setRGB(0.84, 0.84, 0.86);
+              m.roughness = 0.32;
+              m.metalness = 0.05;
+              m.envMapIntensity = 0.8;
             }
           } else {
             m.color.copy(orig);
@@ -901,8 +941,6 @@ export class DockFlowStage {
       this.wake();
     });
 
-    stageBridge.renderSync = () => this.renderFrameNow();
-
     window.addEventListener('resize', this.handleResize, { passive: true });
     window.addEventListener('scroll', this.handleScrollWake, { passive: true });
     window.addEventListener('touchmove', this.handleScrollWake, { passive: true });
@@ -933,20 +971,9 @@ export class DockFlowStage {
   }
 
   private handleScrollWake = (): void => {
-    this.scrollActiveUntil = performance.now() + 260;
+    this.scrollActiveUntil = performance.now() + 280;
     this.wake();
   };
-
-  /** Executes one synchronized WebGL frame right inside smoothScroll's RAF tick (0-frame lag). */
-  public renderFrameNow(): void {
-    if (this.disposed || !this.isVisible) return;
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    this.scrollActiveUntil = performance.now() + 220;
-    this.tick(performance.now());
-  }
 
   private handlePointerMove = (e: PointerEvent): void => {
     const w = Math.max(1, window.innerWidth);
@@ -1176,6 +1203,10 @@ export class DockFlowStage {
     this.telemetry.dpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+    }
     this.camera.aspect = aspect;
     this.camera.fov = this.computeAdaptiveFov(aspect);
     this.slotCacheValid = false;
@@ -1229,35 +1260,37 @@ export class DockFlowStage {
     const stacked = this.isStackedLayout(w, h);
     if (!this.slotCacheValid) this.refreshSlotCache();
 
+    // 100% C2-continuous smoothstep blends on BOTH desktop AND mobile/stacked (ZERO discrete snaps or compositor lag!)
+    const clamped = clamp(sec, 0, 5);
+    const heroToMid = smoothstep(0.18, 0.88, clamped);
+    const midToDownload = smoothstep(3.65, 4.78, clamped);
+
+    const subjectW = lerp(lerp(6.55, 5.75, heroToMid), 2.55, midToDownload);
+    const subjectH = lerp(lerp(3.85, 3.55, heroToMid), 2.55, midToDownload);
+    const lookX = lerp(lerp(0.10, 0.0, heroToMid), 0.12, midToDownload);
+    const lookY = lerp(lerp(0.16, -0.06, heroToMid), 0.02, midToDownload);
+    const lookZ = lerp(0.0, 0.15, midToDownload);
+    const camY = lookY + lerp(0.56, 0.18, midToDownload);
+
     if (stacked) {
-      const activeSlot = this.getActiveSlotRect();
-      const effSec = activeSlot ? activeSlot.sec : 0;
-      const isHero = effSec === 0;
-      const isDownload = effSec === 5;
-      const subjectW = isDownload ? 2.55 : isHero ? 6.55 : 5.75;
-      const subjectH = isDownload ? 2.55 : isHero ? 3.85 : 3.55;
-      const lookX = isDownload ? 0.12 : isHero ? 0.10 : 0.0;
-      const lookY = isDownload ? 0.02 : isHero ? 0.16 : -0.06;
-      const lookZ = isDownload ? 0.15 : 0.0;
-      const camY = lookY + (isDownload ? 0.18 : 0.56);
+      // Mobile & Portrait: calmly anchored in the dedicated upper viewport showcase band (NEVER fights mobile scroll compositor!)
+      // Scaled +15% larger on phones (w <= 768) so 3D models look bold, crisp, and prominent!
+      const isPhone = w <= 768;
+      const topPad = isPhone ? 62 : 76;
+      const bandH = isPhone
+        ? clamp(h * 0.34, 224, 305)
+        : clamp(h * 0.34, 260, 360);
+      const pillReserve = lerp(6, 48, heroToMid);
+      const availW = Math.max(200, w - (isPhone ? 16 : 48));
+      const availH = Math.max(165, bandH - pillReserve);
 
-      let slotW = w - 28;
-      let slotH = Math.max(190, h * 0.30);
-      let slotCenterX = w * 0.5;
-      let slotCenterY = h * 0.24;
+      const mobileZoom = isPhone ? 0.86 : 0.92; // ~+15% larger apparent 3D object size on mobile
+      const zForW = (subjectW * h) / (2 * halfTanV * Math.max(160, availW * 0.95));
+      const zForH = (subjectH * h) / (2 * halfTanV * Math.max(145, availH * 0.92));
+      const camZ = clamp(Math.max(zForW, zForH) * mobileZoom, 5.4, 24.0);
 
-      if (activeSlot && activeSlot.rect.width > 40) {
-        const r = activeSlot.rect;
-        const pillReserve = effSec === 0 ? 6 : 52;
-        slotW = Math.max(180, r.width);
-        slotH = Math.max(145, r.height - pillReserve);
-        slotCenterX = r.left + r.width * 0.5;
-        slotCenterY = r.top + slotH * 0.5;
-      }
-
-      const zForW = (subjectW * h) / (2 * halfTanV * Math.max(160, slotW * 0.90));
-      const zForH = (subjectH * h) / (2 * halfTanV * Math.max(135, slotH * 0.86));
-      const camZ = clamp(Math.max(zForW, zForH), 5.8, 26.0);
+      const slotCenterX = w * 0.5;
+      const slotCenterY = topPad + availH * 0.5;
 
       return {
         camX: lookX,
@@ -1269,22 +1302,10 @@ export class DockFlowStage {
         viewOffsetX: w * 0.5 - slotCenterX,
         viewOffsetY: h * 0.5 - slotCenterY,
         stacked: true,
-        activeSlotSec: activeSlot?.sec ?? -1,
-        slotVisiblePx: activeSlot?.visiblePx ?? 0,
+        activeSlotSec: clamped < 0.55 ? 0 : clamped < 1.55 ? 1 : clamped < 3.4 ? 2 : 5,
+        slotVisiblePx: h,
       };
     }
-
-    // Desktop & Landscape: 100% C2-continuous smoothstep blends (ZERO discrete snaps on scroll!)
-    const clamped = clamp(sec, 0, 5);
-    const heroToMid = smoothstep(0.18, 0.88, clamped);
-    const midToDownload = smoothstep(3.65, 4.78, clamped);
-
-    const subjectW = lerp(lerp(6.55, 5.75, heroToMid), 2.55, midToDownload);
-    const subjectH = lerp(lerp(3.85, 3.55, heroToMid), 2.55, midToDownload);
-    const lookX = lerp(lerp(0.10, 0.0, heroToMid), 0.12, midToDownload);
-    const lookY = lerp(lerp(0.16, -0.06, heroToMid), 0.02, midToDownload);
-    const lookZ = lerp(0.0, 0.15, midToDownload);
-    const camY = lookY + lerp(0.56, 0.18, midToDownload);
 
     const s0 = this.slotLayoutCache[0];
     const s1 = this.slotLayoutCache[1];
@@ -1344,6 +1365,10 @@ export class DockFlowStage {
         if (Math.abs(nextDpr - this.telemetry.dpr) > 0.01) {
           this.telemetry.dpr = nextDpr;
           this.renderer.setPixelRatio(nextDpr);
+          if (this.composer) {
+            this.composer.setPixelRatio(nextDpr);
+            this.composer.setSize(window.innerWidth, Math.max(1, window.innerHeight));
+          }
         }
       }
     }
@@ -1406,38 +1431,14 @@ export class DockFlowStage {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
 
-    const slotSwitchedOnStacked =
-      pose.stacked && pose.activeSlotSec !== this.lastStackedSlotSec;
-    if (pose.stacked) {
-      this.lastStackedSlotSec = pose.activeSlotSec;
-    }
-
-    if (slotSwitchedOnStacked) {
-      this.cur.camX = pose.camX;
-      this.cur.camY = pose.camY;
-      this.cur.camZ = pose.camZ;
-      this.cur.lookX = pose.lookX;
-      this.cur.lookY = pose.lookY;
-      this.cur.lookZ = pose.lookZ;
-      this.cur.viewOffsetX = pose.viewOffsetX;
-      this.cur.viewOffsetY = pose.viewOffsetY;
-    } else {
-      const camDamp = pose.stacked ? Math.min(1, fastDamp * 1.5) : damp;
-      this.cur.camX = track(this.cur.camX, pose.camX + this.cur.pointerX * 0.16, camDamp);
-      this.cur.camY = track(this.cur.camY, pose.camY - this.cur.pointerY * 0.10 + introCamY, camDamp);
-      this.cur.camZ = track(this.cur.camZ, pose.camZ + introCamZ, camDamp);
-      this.cur.lookX = track(this.cur.lookX, pose.lookX, camDamp);
-      this.cur.lookY = track(this.cur.lookY, pose.lookY, camDamp);
-      this.cur.lookZ = track(this.cur.lookZ, pose.lookZ, camDamp);
-      // On stacked/mobile scroll, track the exact scrolling DOM slot 1:1 so 3D never slides behind cards!
-      if (pose.stacked) {
-        this.cur.viewOffsetX = pose.viewOffsetX;
-        this.cur.viewOffsetY = pose.viewOffsetY;
-      } else {
-        this.cur.viewOffsetX = track(this.cur.viewOffsetX, pose.viewOffsetX, fastDamp);
-        this.cur.viewOffsetY = track(this.cur.viewOffsetY, pose.viewOffsetY, fastDamp);
-      }
-    }
+    this.cur.camX = track(this.cur.camX, pose.camX + this.cur.pointerX * 0.16, damp);
+    this.cur.camY = track(this.cur.camY, pose.camY - this.cur.pointerY * 0.10 + introCamY, damp);
+    this.cur.camZ = track(this.cur.camZ, pose.camZ + introCamZ, damp);
+    this.cur.lookX = track(this.cur.lookX, pose.lookX, damp);
+    this.cur.lookY = track(this.cur.lookY, pose.lookY, damp);
+    this.cur.lookZ = track(this.cur.lookZ, pose.lookZ, damp);
+    this.cur.viewOffsetX = track(this.cur.viewOffsetX, pose.viewOffsetX, fastDamp);
+    this.cur.viewOffsetY = track(this.cur.viewOffsetY, pose.viewOffsetY, fastDamp);
 
     this.applyCameraViewOffset(w, h, this.cur.viewOffsetX, this.cur.viewOffsetY);
     this.camera.position.set(this.cur.camX, this.cur.camY, this.cur.camZ);
@@ -1447,44 +1448,14 @@ export class DockFlowStage {
 
     const s = this.cur.section;
     const heroManualGenie = st.genieManualTarget !== null && s < 0.65 ? 1 : 0;
-    let genieBlend = Math.max(
+    const genieBlend = Math.max(
       heroManualGenie,
       smoothstep(0.42, 0.78, s) * (1 - smoothstep(1.38, 1.76, s))
     );
-    let smartBlend =
+    const smartBlend =
       smoothstep(1.52, 1.92, s) * (1 - smoothstep(2.40, 2.82, s));
-    let stageExit = smoothstep(2.48, 2.95, s);
-    let downloadBlend = smoothstep(4.32, 4.78, s);
-
-    if (pose.stacked) {
-      const hasVisibleSlot = pose.slotVisiblePx > 12;
-      if (!hasVisibleSlot) {
-        stageExit = 1;
-        genieBlend = 0;
-        smartBlend = 0;
-        downloadBlend = 0;
-      } else if (pose.activeSlotSec === 0) {
-        stageExit = 0;
-        genieBlend = heroManualGenie;
-        smartBlend = 0;
-        downloadBlend = 0;
-      } else if (pose.activeSlotSec === 1) {
-        stageExit = 0;
-        genieBlend = 1;
-        smartBlend = 0;
-        downloadBlend = 0;
-      } else if (pose.activeSlotSec === 2) {
-        stageExit = 0;
-        genieBlend = 0;
-        smartBlend = 1;
-        downloadBlend = 0;
-      } else if (pose.activeSlotSec === 5) {
-        stageExit = 1;
-        genieBlend = 0;
-        smartBlend = 0;
-        downloadBlend = 1;
-      }
-    }
+    const stageExit = smoothstep(2.48, 2.95, s);
+    const downloadBlend = smoothstep(4.32, 4.78, s);
 
     this.worldRoot.rotation.y = this.cur.pointerX * 0.042 + this.cur.stageDragY;
     this.worldRoot.rotation.x = this.cur.pointerY * 0.020 + this.cur.stageDragX;
@@ -1513,7 +1484,7 @@ export class DockFlowStage {
             lerp(0.08, -0.10, this.cur.smartIsExcluded),
             smartBlend
           ) *
-          (1 - genieBlend);
+          (1 - smoothstep(0.0, 0.42, genieBlend));
         this.winPrimary.scale.setScalar(winScale);
       }
 
@@ -1632,7 +1603,11 @@ export class DockFlowStage {
     }
 
     const t0 = performance.now();
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     const frameMs = performance.now() - t0;
 
     this.telemetry.framesRendered += 1;
@@ -1703,6 +1678,8 @@ export class DockFlowStage {
     this.genieTexture?.dispose();
     this.envLightRT?.dispose();
     this.envDarkRT?.dispose();
+    this.smaaPass?.dispose();
+    this.composer?.dispose();
     this.pmremGenerator?.dispose();
     this.dracoLoader?.dispose();
     this.renderer?.dispose();

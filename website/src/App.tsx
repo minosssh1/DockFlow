@@ -28,34 +28,37 @@ export function App() {
       if (sections.length === 0) return;
       const scrollY = window.scrollY;
       const vh = Math.max(1, window.innerHeight);
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - vh);
       const anchorY = scrollY + vh * 0.45;
 
+      // Purely continuous monotonic mapping across all 6 sections (zero jumps at boundaries or bottom)
+      const anchors = sections.map((sec, idx) => {
+        if (idx === 0) return vh * 0.45;
+        if (idx === sections.length - 1) return maxScroll + vh * 0.45;
+        return sec.offsetTop + Math.min(sec.offsetHeight * 0.28, vh * 0.36);
+      });
+
       let continuous = 0;
-      const atBottom =
-        scrollY + vh >= document.documentElement.scrollHeight - 40;
-      if (atBottom) {
+      if (anchorY <= anchors[0]) {
+        continuous = 0;
+      } else if (anchorY >= anchors[anchors.length - 1]) {
         continuous = sections.length - 1;
       } else {
-        for (let i = 0; i < sections.length - 1; i++) {
-          const curStart = sections[i].offsetTop + Math.min(sections[i].offsetHeight * 0.3, vh * 0.4);
-          const nextStart = sections[i + 1].offsetTop + Math.min(sections[i + 1].offsetHeight * 0.3, vh * 0.4);
-          if (anchorY >= curStart && anchorY <= nextStart) {
-            const span = Math.max(1, nextStart - curStart);
-            continuous = i + (anchorY - curStart) / span;
+        for (let i = 0; i < anchors.length - 1; i++) {
+          if (anchorY >= anchors[i] && anchorY <= anchors[i + 1]) {
+            const span = Math.max(1, anchors[i + 1] - anchors[i]);
+            continuous = i + (anchorY - anchors[i]) / span;
             break;
-          } else if (anchorY > nextStart) {
-            continuous = i + 1;
           }
         }
       }
 
-      // Section 2 (Genie) has a generous 220vh sticky runway:
-      // scroll smoothly scrubs Genie funnel 0% -> 100% across the entire sticky distance!
+      // Section 2 (Genie): smoothly scrubs Genie funnel 0% -> 100% across sticky or mobile travel
       let genieProgress = stageBridge.state.genieScrollProgress;
       const genieEl = sections[1];
       if (genieEl) {
         const rect = genieEl.getBoundingClientRect();
-        const stickyTravel = Math.max(1, genieEl.offsetHeight - vh);
+        const stickyTravel = Math.max(vh * 0.45, genieEl.offsetHeight - vh);
         const raw = -rect.top / stickyTravel;
         genieProgress = Math.max(0, Math.min(1, raw));
       }
@@ -68,7 +71,6 @@ export function App() {
 
     const destroySmoothScroll = initSmoothScroll(() => {
       computeScrollSection();
-      stageBridge.renderSync?.();
     });
     computeScrollSection();
     const onNativeScrollSync = () => {
