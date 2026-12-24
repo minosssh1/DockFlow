@@ -91,13 +91,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         UpdateService.shared.reloadPreference()
         PauseManager.shared.reloadPreference()
 
-        #if DEBUG
-        if CommandLine.arguments.contains("--render-screenshots") {
-            renderScreenshotsAndExit()
-            return
-        }
-        #endif
-
         LogService.shared.log(category: "AppDelegate", message: "App launched: \(Bundle.main.bundlePath)")
 
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -1099,51 +1092,4 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
             updateWindow = nil
         }
     }
-
-    #if DEBUG
-    @MainActor
-    private func renderScreenshotsAndExit() {
-        let outputDir = ProcessInfo.processInfo.environment["DOCKFLOW_SCREENSHOT_DIR"]
-            ?? NSTemporaryDirectory().appending("dockflow_screenshots")
-        try? FileManager.default.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
-
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-
-        let shots: [(PopoverTab, String)] = [
-            (.rules, "popover_rules.png"),
-            (.exclusions, "popover_exclusions.png"),
-            (.system, "popover_system.png")
-        ]
-
-        for (tab, filename) in shots {
-            let win = NSWindow(
-                contentRect: NSRect(x: 200, y: 150, width: 446, height: 420),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            win.backgroundColor = .clear
-            win.isOpaque = false
-            let host = NSHostingView(rootView: SettingsView(initialTab: tab))
-            win.contentView = host
-            win.setContentSize(host.fittingSize)
-            win.makeKeyAndOrderFront(nil)
-
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            host.layoutSubtreeIfNeeded()
-            win.setContentSize(host.fittingSize)
-
-            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                host.cacheDisplay(in: host.bounds, to: rep)
-                if let data = rep.representation(using: .png, properties: [:]) {
-                    try? data.write(to: URL(fileURLWithPath: "\(outputDir)/\(filename)"))
-                }
-            }
-            win.close()
-        }
-
-        exit(0)
-    }
-    #endif
 }

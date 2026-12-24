@@ -161,12 +161,8 @@ enum AppPolicy {
 struct ClassifiedWindow {
     let element: AXUIElement
     let windowID: CGWindowID?
-    let subrole: String
-    let frame: CGRect
     let isMinimized: Bool
     let isFullScreen: Bool
-    let hasCloseButton: Bool
-    let hasMinimizeButton: Bool
     let isOnActiveScreenSpace: Bool
 }
 
@@ -200,7 +196,6 @@ enum WindowClassifier {
             let frame: CGRect
             let isMinimized: Bool
             let isFullScreen: Bool
-            let isModal: Bool
             let hasCloseButton: Bool
             let hasMinimizeButton: Bool
         }
@@ -251,7 +246,6 @@ enum WindowClassifier {
                 frame: frame,
                 isMinimized: isMinimized,
                 isFullScreen: isFullScreen,
-                isModal: isModal,
                 hasCloseButton: hasCloseButton,
                 hasMinimizeButton: hasMinimizeButton
             ))
@@ -294,12 +288,8 @@ enum WindowClassifier {
             result.append(ClassifiedWindow(
                 element: entry.element,
                 windowID: entry.windowID,
-                subrole: entry.subrole,
-                frame: entry.frame,
                 isMinimized: entry.isMinimized,
                 isFullScreen: entry.isFullScreen,
-                hasCloseButton: entry.hasCloseButton,
-                hasMinimizeButton: entry.hasMinimizeButton,
                 isOnActiveScreenSpace: isOnSpace
             ))
         }

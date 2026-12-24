@@ -14,8 +14,6 @@
 		AAA006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AAA106 /* Assets.xcassets */; };
 		AAA007 /* LogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA108 /* LogService.swift */; };
 		AAA008 /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA109 /* L10n.swift */; };
-		AAA009 /* en in Resources */ = {isa = PBXBuildFile; fileRef = AAA110 /* en */; };
-		AAA010 /* zh-Hans in Resources */ = {isa = PBXBuildFile; fileRef = AAA112 /* zh-Hans */; };
 		AAA011 /* UpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA113 /* UpdateService.swift */; };
 		AAA012 /* AutoQuitter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA114 /* AutoQuitter.swift */; };
 		AAA013 /* HapticFeedbackService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA115 /* HapticFeedbackService.swift */; };
@@ -23,8 +21,6 @@
 		AAA015 /* DockGeometryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA117 /* DockGeometryService.swift */; };
 		AAA016 /* WindowClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA118 /* WindowClassifier.swift */; };
 		AAA017 /* UpdateWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA119 /* UpdateWindow.swift */; };
-		AAA018 /* ru in Resources */ = {isa = PBXBuildFile; fileRef = AAA120 /* ru */; };
-		AAA019 /* uk in Resources */ = {isa = PBXBuildFile; fileRef = AAA121 /* uk */; };
 		AAA020 /* ScreenCaptureClipboardService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA122 /* ScreenCaptureClipboardService.swift */; };
 		AAA021 /* PauseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA123 /* PauseManager.swift */; };
 		AAA022 /* TrustVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA124 /* TrustVerification.swift */; };
@@ -40,8 +36,6 @@
 		AAA107 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AAA108 /* LogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogService.swift; sourceTree = "<group>"; };
 		AAA109 /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
-		AAA110 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
-		AAA112 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		AAA113 /* UpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateService.swift; sourceTree = "<group>"; };
 		AAA114 /* AutoQuitter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoQuitter.swift; sourceTree = "<group>"; };
 		AAA115 /* HapticFeedbackService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticFeedbackService.swift; sourceTree = "<group>"; };
@@ -49,8 +43,6 @@
 		AAA117 /* DockGeometryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockGeometryService.swift; sourceTree = "<group>"; };
 		AAA118 /* WindowClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowClassifier.swift; sourceTree = "<group>"; };
 		AAA119 /* UpdateWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateWindow.swift; sourceTree = "<group>"; };
-		AAA120 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
-		AAA121 /* uk */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = uk; path = uk.lproj/Localizable.strings; sourceTree = "<group>"; };
 		AAA122 /* ScreenCaptureClipboardService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureClipboardService.swift; sourceTree = "<group>"; };
 		AAA123 /* PauseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PauseManager.swift; sourceTree = "<group>"; };
 		AAA124 /* TrustVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustVerification.swift; sourceTree = "<group>"; };
@@ -120,10 +112,6 @@
 		AAA305 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				AAA110 /* en */,
-				AAA112 /* zh-Hans */,
-				AAA120 /* ru */,
-				AAA121 /* uk */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -198,10 +186,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				AAA006 /* Assets.xcassets in Resources */,
-				AAA009 /* en in Resources */,
-				AAA010 /* zh-Hans in Resources */,
-				AAA018 /* ru in Resources */,
-				AAA019 /* uk in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -3,7 +3,6 @@ import os
 
 /// Cached Dock tile representation in global Quartz display coordinates.
 struct DockTileInfo {
-    let rect: CGRect
     let title: String
     let url: URL?
     let bundleIdentifier: String?
@@ -12,7 +11,6 @@ struct DockTileInfo {
 
 private struct DockGeometrySnapshot {
     var dockBounds: CGRect = .zero
-    var items: [DockTileInfo] = []
     var displayBounds: [CGRect] = []
     var orientation: String = "bottom"
     var bundleIDCache: [String: String] = [:]
@@ -39,7 +37,6 @@ final class DockGeometryService {
     private var dockObserver: AXObserver?
     private var observedDockPID: pid_t = 0
     private let observedPIDLock = OSAllocatedUnfairLock<pid_t>(initialState: 0)
-    private var lastSyncRefreshNs: UInt64 = 0
     private var pendingRefreshWorkItem: DispatchWorkItem?
 
     private init() {
@@ -114,13 +111,11 @@ final class DockGeometryService {
             }
 
             if AXHelper.copyString(elem, kAXSubroleAttribute as String) == "AXApplicationDockItem" {
-                let rect = AXHelper.copyFrame(elem) ?? .zero
                 let title = AXHelper.copyString(elem, kAXTitleAttribute as String) ?? ""
                 let url = AXHelper.copyURL(elem, "AXURL")
                 let bundleID = url.flatMap { cachedBundleID(for: $0) }
                 let isRunning = AXHelper.copyBool(elem, "AXIsApplicationRunning") ?? false
                 return DockTileInfo(
-                    rect: rect,
                     title: title,
                     url: url,
                     bundleIdentifier: bundleID,
@@ -285,9 +280,10 @@ final class DockGeometryService {
         if displays.isEmpty {
             displays = Self.activeDisplayBounds()
         }
+        let existingCache = stateLock.withLock { $0.bundleIDCache }
         guard AXIsProcessTrusted(),
               let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            let empty = DockGeometrySnapshot(dockBounds: .zero, items: [], displayBounds: displays)
+            let empty = DockGeometrySnapshot(dockBounds: .zero, displayBounds: displays, bundleIDCache: existingCache)
             stateLock.withLock { $0 = empty }
             return empty
         }
@@ -302,13 +298,12 @@ final class DockGeometryService {
         AXHelper.setTimeout(dockRef, 0.03)
 
         guard let children = AXHelper.copyValue(dockRef, kAXChildrenAttribute as String) as? [AXUIElement] else {
-            let snap = DockGeometrySnapshot(dockBounds: .zero, items: [], displayBounds: displays)
+            let snap = DockGeometrySnapshot(dockBounds: .zero, displayBounds: displays, bundleIDCache: existingCache)
             stateLock.withLock { $0 = snap }
             return snap
         }
 
         var dockBounds = CGRect.zero
-        var parsedItems: [DockTileInfo] = []
 
         for child in children {
             AXHelper.setTimeout(child, 0.025)
@@ -319,42 +314,11 @@ final class DockGeometryService {
             if let listFrame = AXHelper.copyFrame(child) {
                 dockBounds = dockBounds.isEmpty ? listFrame : dockBounds.union(listFrame)
             }
-
-            guard let items = AXHelper.copyValue(child, kAXChildrenAttribute as String) as? [AXUIElement] else {
-                continue
-            }
-
-            for item in items {
-                AXHelper.setTimeout(item, 0.02)
-                guard let subrole = AXHelper.copyString(item, kAXSubroleAttribute as String),
-                      subrole == "AXApplicationDockItem" else {
-                    continue
-                }
-
-                guard let rect = AXHelper.copyFrame(item), rect.width > 0, rect.height > 0 else {
-                    continue
-                }
-
-                let title = AXHelper.copyString(item, kAXTitleAttribute as String) ?? ""
-                let url = AXHelper.copyURL(item, "AXURL")
-                let bundleID = url.flatMap { Bundle(url: $0)?.bundleIdentifier }
-                let isRunning = AXHelper.copyBool(item, "AXIsApplicationRunning") ?? false
-
-                parsedItems.append(DockTileInfo(
-                    rect: rect,
-                    title: title,
-                    url: url,
-                    bundleIdentifier: bundleID,
-                    isRunning: isRunning
-                ))
-            }
         }
 
         let orientation = Self.currentDockOrientation()
-        let existingCache = stateLock.withLock { $0.bundleIDCache }
         let snapshot = DockGeometrySnapshot(
             dockBounds: dockBounds,
-            items: parsedItems,
             displayBounds: displays,
             orientation: orientation,
             bundleIDCache: existingCache

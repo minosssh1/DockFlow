@@ -1,4 +1,3 @@
-import Foundation
 import Cocoa
 import UniformTypeIdentifiers
 import os
@@ -24,8 +23,6 @@ final class AppExclusionManager: ObservableObject {
         "com.spotify.client",
         "com.apple.Music"
     ]
-
-    @Published var showSheet: Bool = false
 
     @Published var excludedBundleIDs: [String] = [] {
         didSet {

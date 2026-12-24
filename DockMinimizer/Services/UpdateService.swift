@@ -1,4 +1,3 @@
-import Foundation
 import Cocoa
 import CryptoKit
 
@@ -41,17 +40,11 @@ struct GitHubAsset: Codable {
 struct GitHubRelease: Codable {
     let tagName: String
     let htmlUrl: String
-    let name: String?
-    let body: String?
-    let publishedAt: String?
     let assets: [GitHubAsset]?
 
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
         case htmlUrl = "html_url"
-        case name
-        case body
-        case publishedAt = "published_at"
         case assets
     }
 }
@@ -358,12 +351,6 @@ final class UpdateService: ObservableObject {
            UpdateURLValidator.isTrustedReleasePageURL(url, owner: githubOwner, repo: githubRepo) {
             NSWorkspace.shared.open(url)
         } else if let url = URL(string: "https://github.com/\(githubOwner)/\(githubRepo)/releases") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    func openGitHubPage() {
-        if let url = URL(string: "https://github.com/\(githubOwner)/\(githubRepo)") {
             NSWorkspace.shared.open(url)
         }
     }

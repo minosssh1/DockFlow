@@ -46,12 +46,4 @@ final class HapticFeedbackService: ObservableObject {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         }
     }
-
-    /// Plays a stronger alignment haptic click.
-    func playAction() {
-        guard enabledLock.withLock({ $0 }) else { return }
-        DispatchQueue.main.async {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
-    }
 }

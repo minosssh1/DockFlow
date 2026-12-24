@@ -45,8 +45,6 @@
 	<string>DockFlow watches your configured screenshot folder if you save screenshots inside Downloads.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 minosssh1. Based on DockMinimizer Copyright © 2025 JackTonyMa.</string>
-	<key>NSMainStoryboardFile</key>
-	<string></string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

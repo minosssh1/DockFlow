@@ -1,4 +1,3 @@
-import Foundation
 import Cocoa
 import os
 
@@ -112,17 +111,5 @@ final class LogService: ObservableObject {
             try? FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
         }
         NSWorkspace.shared.open(logDirectory)
-    }
-
-    /// Deletes stored log files.
-    func clearLogs() {
-        ioQueue.async { [logDirectory, logFileURL] in
-            try? FileManager.default.removeItem(at: logFileURL)
-            try? FileManager.default.removeItem(at: logDirectory.appendingPathComponent("app.log.1"))
-        }
-    }
-
-    var logFilePath: String {
-        logFileURL.path
     }
 }
