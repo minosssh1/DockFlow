@@ -58,13 +58,20 @@ CLAUDE.md
 *.swp
 *~
 
-# Release signing secrets (never commit)
+# Release signing secrets & environment files (never commit)
 scripts/certs/*.key
 *.key
 *.p12
+*.p8
+*.pfx
+*.jks
 *.pem
+*.provisionprofile
 *.keychain-db
+keychain-password
 .dockflow-signing/
+.env
+.env.*
 
 # Promo website build artifacts
 website/node_modules/

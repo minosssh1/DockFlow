@@ -120,7 +120,6 @@ export function SceneCanvas() {
       <div
         ref={tooltipRef}
         className="dock-raycast-tooltip"
-        style={{ opacity: 0, visibility: 'hidden' }}
         role="status"
         aria-live="polite"
       >

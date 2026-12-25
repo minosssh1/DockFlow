@@ -4,6 +4,9 @@ export const DOCKFLOW_META = {
   releaseTag: '3.5.2',
   dmgUrl:
     'https://github.com/minosssh1/DockFlow/releases/download/3.5.2/DockFlow-Installer.dmg',
+  dmgSha256: 'a101d5c949d8e9a68111678812bfdafd55da0ceb0c0d5a5786c75727cd6ef881',
+  dmgSha256Url:
+    'https://github.com/minosssh1/DockFlow/releases/download/3.5.2/DockFlow-Installer.dmg.sha256',
   releasesUrl: 'https://github.com/minosssh1/DockFlow/releases',
   repoUrl: 'https://github.com/minosssh1/DockFlow',
   issuesUrl: 'https://github.com/minosssh1/DockFlow/issues',
