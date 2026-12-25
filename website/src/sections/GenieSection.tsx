@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RotateCcw, Minimize2, Maximize2 } from 'lucide-react';
 import { stageBridge } from '../scene/stageBridge';
 
@@ -9,53 +9,88 @@ const PHASES = [
   { label: 'В иконке', threshold: 88 },
 ] as const;
 
+function getPhaseIndex(pct: number): number {
+  if (pct >= 88) return 3;
+  if (pct >= 58) return 2;
+  if (pct >= 25) return 1;
+  return 0;
+}
+
 export function GenieSection() {
   const [manualState, setManualState] = useState<'scroll' | 'minimized' | 'expanded'>('scroll');
-  const [sliderVal, setSliderVal] = useState(0);
+  const [phaseIdx, setPhaseIdx] = useState(0);
+  const [isMinimizedState, setIsMinimizedState] = useState(false);
+
+  const sliderRef = useRef<HTMLInputElement | null>(null);
+  const pctLabelRef = useRef<HTMLSpanElement | null>(null);
+  const replayTimerRef = useRef<number | null>(null);
+  const lastPctRef = useRef(0);
+
+  const syncDomSlider = (pct: number) => {
+    lastPctRef.current = pct;
+    if (sliderRef.current) sliderRef.current.value = String(pct);
+    if (pctLabelRef.current) pctLabelRef.current.textContent = `${pct}%`;
+    const nextPhase = getPhaseIndex(pct);
+    setPhaseIdx((prev) => (prev !== nextPhase ? nextPhase : prev));
+    const nextMin = pct > 55;
+    setIsMinimizedState((prev) => (prev !== nextMin ? nextMin : prev));
+  };
 
   useEffect(() => {
-    const syncScroll = stageBridge.subscribe(() => {
+    // Imperative scroll progress sync: updates slider & % via DOM refs (only ~4 React commits across 0..100%)
+    const unsubScroll = stageBridge.subscribeGenieScroll((progress) => {
       if (stageBridge.state.genieManualTarget === null) {
-        const pct = Math.round(stageBridge.state.genieScrollProgress * 100);
-        setSliderVal((prev) => (Math.abs(prev - pct) >= 1 ? pct : prev));
+        const pct = Math.round(progress * 100);
+        if (pct !== lastPctRef.current) {
+          syncDomSlider(pct);
+        }
       }
     });
 
-    const syncUI = stageBridge.subscribeUI(() => {
+    const unsubUI = stageBridge.subscribeUIKey('genie', () => {
       const m = stageBridge.state.genieManualTarget;
       if (m !== null) {
+        const pct = Math.round(m * 100);
         setManualState(m > 0.5 ? 'minimized' : 'expanded');
-        setSliderVal(Math.round(m * 100));
+        syncDomSlider(pct);
       } else {
         setManualState('scroll');
+        syncDomSlider(Math.round(stageBridge.state.genieScrollProgress * 100));
       }
     });
 
     return () => {
-      syncScroll();
-      syncUI();
+      unsubScroll();
+      unsubUI();
+      if (replayTimerRef.current !== null) {
+        window.clearTimeout(replayTimerRef.current);
+      }
     };
   }, []);
 
   const handleToggleMinimize = () => {
     const currentlyMinimized =
-      manualState === 'minimized' || (manualState === 'scroll' && sliderVal > 55);
+      manualState === 'minimized' || (manualState === 'scroll' && lastPctRef.current > 55);
     const nextVal = currentlyMinimized ? 0 : 1;
     setManualState(currentlyMinimized ? 'expanded' : 'minimized');
-    setSliderVal(nextVal * 100);
-    stageBridge.update({ genieManualTarget: nextVal }, true);
+    syncDomSlider(nextVal * 100);
+    stageBridge.update({ genieManualTarget: nextVal }, 'genie');
     stageBridge.triggerIconBounce(2);
     stageBridge.triggerHapticPulse();
   };
 
   const handleReplay = () => {
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+    }
     setManualState('expanded');
-    setSliderVal(0);
-    stageBridge.update({ genieManualTarget: 0 }, true);
-    window.setTimeout(() => {
+    syncDomSlider(0);
+    stageBridge.update({ genieManualTarget: 0 }, 'genie');
+    replayTimerRef.current = window.setTimeout(() => {
+      replayTimerRef.current = null;
       setManualState('minimized');
-      setSliderVal(100);
-      stageBridge.update({ genieManualTarget: 1 }, true);
+      syncDomSlider(100);
+      stageBridge.update({ genieManualTarget: 1 }, 'genie');
       stageBridge.triggerIconBounce(2);
       stageBridge.triggerHapticPulse();
     }, 420);
@@ -63,17 +98,17 @@ export function GenieSection() {
 
   const handleScrub = (val: number) => {
     setManualState(val > 50 ? 'minimized' : 'expanded');
-    setSliderVal(val);
+    syncDomSlider(val);
     stageBridge.update({ genieManualTarget: val / 100 });
   };
 
   const handleReturnToScroll = () => {
     setManualState('scroll');
-    stageBridge.update({ genieManualTarget: null }, true);
+    stageBridge.update({ genieManualTarget: null }, 'genie');
   };
 
   const isMinimized =
-    manualState === 'minimized' || (manualState === 'scroll' && sliderVal > 55);
+    manualState === 'minimized' || (manualState === 'scroll' && isMinimizedState);
 
   return (
     <section
@@ -134,9 +169,8 @@ export function GenieSection() {
 
               <div className="phase-strip" aria-hidden="true">
                 {PHASES.map((ph, i) => {
-                  const nextT = PHASES[i + 1]?.threshold ?? 101;
-                  const active = sliderVal >= ph.threshold && sliderVal < nextT;
-                  const passed = sliderVal >= nextT;
+                  const active = i === phaseIdx;
+                  const passed = i < phaseIdx;
                   return (
                     <span
                       key={ph.label}
@@ -153,13 +187,16 @@ export function GenieSection() {
               <div className="scrubber">
                 <div className="scrubber__header">
                   <span>Фаза 3D-деформации</span>
-                  <span className="mono">{sliderVal}%</span>
+                  <span ref={pctLabelRef} className="mono">
+                    0%
+                  </span>
                 </div>
                 <input
+                  ref={sliderRef}
                   type="range"
                   min={0}
                   max={100}
-                  value={sliderVal}
+                  defaultValue={0}
                   aria-label="Фаза деформации окна эффектом Джинна"
                   onChange={(e) => handleScrub(Number(e.target.value))}
                   className="scrubber__input"

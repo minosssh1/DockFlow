@@ -1,6 +1,4 @@
 import { useEffect } from 'react';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { TopNav } from './components/TopNav';
 import { SceneCanvas } from './scene/SceneCanvas';
 import { stageBridge } from './scene/stageBridge';
@@ -12,33 +10,51 @@ import { InterfaceSection } from './sections/InterfaceSection';
 import { FeaturesSection } from './sections/FeaturesSection';
 import { DownloadSection } from './sections/DownloadSection';
 
-gsap.registerPlugin(ScrollTrigger);
-
 export function App() {
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // Uncapped native display refresh rate for GSAP (120 / 144 / 165 / 240+ Hz)
-    gsap.ticker.lagSmoothing(500, 33);
-
     const sections = Array.from(
       document.querySelectorAll<HTMLElement>('section[data-section-index]')
     );
 
+    // Cached layout metrics (refreshed only on resize / fonts / body height changes -> 0 layout reads on scroll!)
+    let vh = Math.max(1, window.innerHeight);
+    let anchors: number[] = new Array(sections.length).fill(0);
+    let genieDocTop = 0;
+    let genieStickyTravel = vh;
+    let lastScrollY = -1;
+
+    const measureSectionLayout = () => {
+      if (sections.length === 0) return;
+      vh = Math.max(1, window.innerHeight);
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - vh);
+      for (let i = 0; i < sections.length; i++) {
+        if (i === 0) {
+          anchors[i] = vh * 0.45;
+        } else if (i === sections.length - 1) {
+          anchors[i] = maxScroll + vh * 0.45;
+        } else {
+          anchors[i] =
+            sections[i].offsetTop + Math.min(sections[i].offsetHeight * 0.28, vh * 0.36);
+        }
+      }
+      const genieEl = sections[1];
+      if (genieEl) {
+        genieDocTop = genieEl.offsetTop;
+        genieStickyTravel = Math.max(vh * 0.45, genieEl.offsetHeight - vh);
+      }
+      lastScrollY = -1;
+    };
+
     const computeScrollSection = () => {
       if (sections.length === 0) return;
       const scrollY = window.scrollY;
-      const vh = Math.max(1, window.innerHeight);
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - vh);
+      if (scrollY === lastScrollY) return;
+      lastScrollY = scrollY;
+
       const anchorY = scrollY + vh * 0.45;
-
-      // Purely continuous monotonic mapping across all 6 sections (zero jumps at boundaries or bottom)
-      const anchors = sections.map((sec, idx) => {
-        if (idx === 0) return vh * 0.45;
-        if (idx === sections.length - 1) return maxScroll + vh * 0.45;
-        return sec.offsetTop + Math.min(sec.offsetHeight * 0.28, vh * 0.36);
-      });
-
       let continuous = 0;
+
       if (anchorY <= anchors[0]) {
         continuous = 0;
       } else if (anchorY >= anchors[anchors.length - 1]) {
@@ -53,66 +69,75 @@ export function App() {
         }
       }
 
-      // Section 2 (Genie): smoothly scrubs Genie funnel 0% -> 100% across sticky or mobile travel
-      let genieProgress = stageBridge.state.genieScrollProgress;
-      const genieEl = sections[1];
-      if (genieEl) {
-        const rect = genieEl.getBoundingClientRect();
-        const stickyTravel = Math.max(vh * 0.45, genieEl.offsetHeight - vh);
-        const raw = -rect.top / stickyTravel;
-        genieProgress = Math.max(0, Math.min(1, raw));
-      }
-
-      stageBridge.update({
-        scrollSection: Math.max(0, Math.min(sections.length - 1, continuous)),
-        genieScrollProgress: genieProgress,
-      });
+      const genieTop = genieDocTop - scrollY;
+      const genieProgress = Math.max(0, Math.min(1, -genieTop / genieStickyTravel));
+      stageBridge.setScroll(
+        Math.max(0, Math.min(sections.length - 1, continuous)),
+        genieProgress
+      );
     };
 
-    const destroySmoothScroll = initSmoothScroll(() => {
-      computeScrollSection();
-    });
+    measureSectionLayout();
     computeScrollSection();
-    const onNativeScrollSync = () => {
-      computeScrollSection();
+
+    let scrollRaf = 0;
+    const onNativeScroll = () => {
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        computeScrollSection();
+      });
     };
-    window.addEventListener('scroll', onNativeScrollSync, { passive: true });
-    window.addEventListener('resize', computeScrollSection, { passive: true });
 
-    const ctx = gsap.context(() => {
-      if (reduced) return;
-
-      gsap.from('.hero-copy > *', {
-        y: 16,
-        opacity: 0,
-        duration: 1.08,
-        stagger: 0.09,
-        ease: 'power3.out',
-        clearProps: 'transform,opacity',
+    let measureRaf = 0;
+    const scheduleMeasure = () => {
+      if (measureRaf) return;
+      measureRaf = requestAnimationFrame(() => {
+        measureRaf = 0;
+        measureSectionLayout();
+        computeScrollSection();
       });
+    };
 
-      const blocks = gsap.utils.toArray<HTMLElement>('.reveal-block');
-      blocks.forEach((el) => {
-        gsap.from(el, {
-          y: 22,
-          opacity: 0,
-          duration: 1.1,
-          ease: 'power3.out',
-          clearProps: 'transform,opacity',
-          scrollTrigger: {
-            trigger: el,
-            start: 'top 85%',
-            once: true,
-          },
-        });
-      });
-    });
+    const destroySmoothScroll = initSmoothScroll(computeScrollSection);
+    window.addEventListener('scroll', onNativeScroll, { passive: true });
+    window.addEventListener('resize', scheduleMeasure, { passive: true });
+    document.fonts?.ready.then(scheduleMeasure);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      ro = new ResizeObserver(scheduleMeasure);
+      ro.observe(document.body);
+    }
+
+    // Native zero-dependency IntersectionObserver reveal (replaces 115 KB GSAP + ScrollTrigger)
+    const revealEls = Array.from(document.querySelectorAll<HTMLElement>('.reveal-block'));
+    let io: IntersectionObserver | null = null;
+    if (reduced || typeof IntersectionObserver === 'undefined') {
+      for (const el of revealEls) el.classList.add('is-revealed');
+    } else {
+      io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-revealed');
+              io?.unobserve(entry.target);
+            }
+          }
+        },
+        { rootMargin: '0px 0px -12% 0px', threshold: 0.02 }
+      );
+      for (const el of revealEls) io.observe(el);
+    }
 
     return () => {
       destroySmoothScroll();
-      window.removeEventListener('scroll', onNativeScrollSync);
-      window.removeEventListener('resize', computeScrollSection);
-      ctx.revert();
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      if (measureRaf) cancelAnimationFrame(measureRaf);
+      window.removeEventListener('scroll', onNativeScroll);
+      window.removeEventListener('resize', scheduleMeasure);
+      ro?.disconnect();
+      io?.disconnect();
     };
   }, []);
 

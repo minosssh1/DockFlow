@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, RefreshCw, X } from 'lucide-react';
 import {
   DEFAULT_EXCLUSIONS,
@@ -34,6 +34,15 @@ export function InterfaceSection() {
   const [checkFreq, setCheckFreq] = useState<'daily' | 'weekly' | 'manual'>('daily');
   const [appLang, setAppLang] = useState<'ru' | 'en' | 'zh' | 'uk'>('ru');
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'fresh'>('idle');
+  const updateTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (updateTimerRef.current !== null) {
+        window.clearTimeout(updateTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeTab =
     INTERFACE_TABS.find((t) => t.id === activeId) ?? INTERFACE_TABS[0];
@@ -46,8 +55,14 @@ export function InterfaceSection() {
   };
 
   const handleCheckUpdate = () => {
+    if (updateTimerRef.current !== null) {
+      window.clearTimeout(updateTimerRef.current);
+    }
     setUpdateStatus('checking');
-    window.setTimeout(() => setUpdateStatus('fresh'), 680);
+    updateTimerRef.current = window.setTimeout(() => {
+      updateTimerRef.current = null;
+      setUpdateStatus('fresh');
+    }, 680);
   };
 
   return (
@@ -82,8 +97,12 @@ export function InterfaceSection() {
                 <li key={item.label}>
                   <button
                     type="button"
-                    onMouseEnter={() => setFocusedRow(idx)}
-                    onMouseLeave={() => setFocusedRow(null)}
+                    onPointerEnter={(e) => {
+                      if (e.pointerType === 'mouse') setFocusedRow(idx);
+                    }}
+                    onPointerLeave={(e) => {
+                      if (e.pointerType === 'mouse') setFocusedRow(null);
+                    }}
                     onClick={() => setFocusedRow(isFocused ? null : idx)}
                     className={`interface-highlights__btn ${
                       isFocused ? 'is-focused' : ''

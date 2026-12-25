@@ -61,9 +61,6 @@ export type InterfaceTabId = 'rules' | 'exclusions' | 'system';
 export interface InterfaceTabSpec {
   id: InterfaceTabId;
   label: string;
-  screenshot: string;
-  aspectRatio: number;
-  displayHeight: number;
   summary: string;
   highlights: { label: string; detail: string }[];
 }
@@ -72,9 +69,6 @@ export const INTERFACE_TABS: InterfaceTabSpec[] = [
   {
     id: 'rules',
     label: 'Правила',
-    screenshot: '/assets/tab_rules_ru.png',
-    aspectRatio: 1,
-    displayHeight: 492,
     summary:
       'Ключевые правила поведения окон и Dock включаются в один клик прямо из строки меню.',
     highlights: [
@@ -95,9 +89,6 @@ export const INTERFACE_TABS: InterfaceTabSpec[] = [
   {
     id: 'exclusions',
     label: 'Исключения (4)',
-    screenshot: '/assets/tab_exclusions_ru.png',
-    aspectRatio: 1,
-    displayHeight: 534,
     summary:
       'Мессенджеры и плееры не завершаются при закрытии окна — добавляйте их в один клик или с диска.',
     highlights: [
@@ -118,9 +109,6 @@ export const INTERFACE_TABS: InterfaceTabSpec[] = [
   {
     id: 'system',
     label: 'Система',
-    screenshot: '/assets/tab_system_ru.png',
-    aspectRatio: 1,
-    displayHeight: 512,
     summary:
       'Автозапуск, удобные обновления в один клик, выбор языка и диагностический журнал.',
     highlights: [

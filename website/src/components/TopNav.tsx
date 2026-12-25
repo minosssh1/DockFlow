@@ -17,7 +17,7 @@ export function TopNav() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    stageBridge.update({ theme });
+    stageBridge.update({ theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light' });
 
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemChange = (e: MediaQueryListEvent) => {
@@ -36,7 +36,7 @@ export function TopNav() {
     };
     mq.addEventListener('change', onSystemChange);
     return () => mq.removeEventListener('change', onSystemChange);
-  }, [theme]);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;

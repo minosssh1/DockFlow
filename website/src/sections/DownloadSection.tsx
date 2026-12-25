@@ -8,7 +8,7 @@ export function DownloadSection() {
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
-    return stageBridge.subscribeUI(() => {
+    return stageBridge.subscribeUIKey('monolithDragging', () => {
       setDragging(stageBridge.state.monolithDragging);
     });
   }, []);
@@ -108,8 +108,11 @@ export function DownloadSection() {
           <img
             src={assetUrl('assets/dockflow-icon.png')}
             alt=""
+            width={240}
+            height={240}
             className="download-sculpture-fallback"
             loading="lazy"
+            decoding="async"
           />
           <div
             className={`monolith-inspect-pill ${dragging ? 'is-dragging' : ''}`}
