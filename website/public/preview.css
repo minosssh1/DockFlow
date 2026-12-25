@@ -1,0 +1,40 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background: #e0e0e0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#preview-shell {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #f4f4f5;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
+  contain: layout style paint;
+}
+
+#preview-frame {
+  display: block;
+  width: 1512px;
+  height: 945px;
+  border: 0;
+  transform-origin: top left;
+  background: #f4f4f5;
+  will-change: transform;
+  contain: strict;
+}

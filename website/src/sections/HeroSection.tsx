@@ -28,7 +28,11 @@ export function HeroSection() {
           </p>
 
           <div className="hero-actions">
-            <a href={DOCKFLOW_META.dmgUrl} className="btn btn--primary">
+            <a
+              href={DOCKFLOW_META.dmgUrl}
+              rel="noopener noreferrer"
+              className="btn btn--primary"
+            >
               <Download size={17} strokeWidth={2} aria-hidden="true" />
               <span>Скачать для macOS</span>
               <span className="btn__meta">v{DOCKFLOW_META.version}</span>

@@ -626,13 +626,21 @@ export class DockFlowStage {
     this.bindEvents();
     this.loadHeroAssets();
 
-    window.__DOCKFLOW_STAGE__ = {
-      getTelemetry: () => ({ ...this.telemetry }),
-      setGenie: (v) => {
-        if (v !== null) this.ensureGenieLoaded();
-        stageBridge.update({ genieManualTarget: v }, 'genie');
-      },
-    };
+    if (import.meta.env.DEV) {
+      window.__DOCKFLOW_STAGE__ = {
+        getTelemetry: () => ({ ...this.telemetry }),
+        setGenie: (v) => {
+          const safe =
+            v === null
+              ? null
+              : typeof v === 'number' && Number.isFinite(v)
+                ? clamp(v, 0, 1)
+                : null;
+          if (safe !== null) this.ensureGenieLoaded();
+          stageBridge.update({ genieManualTarget: safe }, 'genie');
+        },
+      };
+    }
   }
 
   private detectGpuProfile(gl: WebGLRenderingContext | WebGL2RenderingContext): {
@@ -1027,7 +1035,7 @@ export class DockFlowStage {
     const draco = new DRACOLoader();
     draco.setDecoderPath(assetUrl('draco/'));
     draco.setDecoderConfig({ type: 'wasm' });
-    draco.setWorkerLimit(this.isLowRam || this.isLowCpu ? 1 : 2);
+    draco.setWorkerLimit(1);
     const gltf = new GLTFLoader();
     gltf.setDRACOLoader(draco);
     this.dracoLoader = draco;
@@ -1899,6 +1907,7 @@ export class DockFlowStage {
   }
 
   private syncCanvasAttributes(force = false): void {
+    if (!import.meta.env.DEV) return;
     const now = performance.now();
     if (!force && now - this.lastAttrSync < 400) return;
     this.lastAttrSync = now;
@@ -2421,6 +2430,8 @@ export class DockFlowStage {
     this.dracoLoader?.dispose();
     this.renderer?.renderLists?.dispose();
     this.renderer?.dispose();
-    delete window.__DOCKFLOW_STAGE__;
+    if (import.meta.env.DEV) {
+      delete window.__DOCKFLOW_STAGE__;
+    }
   }
 }

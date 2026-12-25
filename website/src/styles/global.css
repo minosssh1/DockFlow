@@ -129,6 +129,8 @@ button {
   background: var(--btn-primary-bg);
   color: var(--ink-on-primary);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  visibility: hidden;
   will-change: transform;
   contain: layout style paint;
 }
@@ -2052,8 +2054,55 @@ html.perf-lite[data-theme='dark'] .monolith-inspect-pill {
 }
 
 .download-req {
-  margin: 0 0 24px;
+  margin: 0 0 16px;
   font-size: 0.77rem;
+  color: var(--ink-muted);
+}
+
+.download-checksum {
+  margin: 0 0 22px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.download-checksum__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.download-checksum__label {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.download-checksum__link {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.download-checksum__hash {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  word-break: break-all;
+  user-select: all;
+}
+
+.download-checksum__hint {
+  font-size: 0.69rem;
   color: var(--ink-muted);
 }
 

@@ -7,6 +7,18 @@
  *   notched mouse wheels and smooth trackpad scrolling without per-event layout reads.
  */
 
+function resolveAnchorTarget(href: string | null): HTMLElement | null {
+  if (!href || href === '#' || !href.startsWith('#')) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(href.slice(1));
+  } catch {
+    return null;
+  }
+  if (!id) return null;
+  return document.getElementById(id);
+}
+
 export function initSmoothScroll(onScrollFrame?: () => void): () => void {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ua = navigator.userAgent || '';
@@ -18,11 +30,9 @@ export function initSmoothScroll(onScrollFrame?: () => void): () => void {
 
   if (reduced || !isAppleDesktop || isLowSpec) {
     const onAnchorOnly = (e: MouseEvent) => {
-      const target = e.target instanceof HTMLElement ? e.target.closest('a[href^="#"]') : null;
+      const target = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
       if (!target) return;
-      const href = target.getAttribute('href');
-      if (!href || href === '#') return;
-      const dest = document.querySelector<HTMLElement>(href);
+      const dest = resolveAnchorTarget(target.getAttribute('href'));
       if (!dest) return;
       e.preventDefault();
       const top = Math.max(0, dest.getBoundingClientRect().top + window.scrollY - 76);
@@ -134,11 +144,9 @@ export function initSmoothScroll(onScrollFrame?: () => void): () => void {
   };
 
   const onAnchorClick = (e: MouseEvent) => {
-    const target = e.target instanceof HTMLElement ? e.target.closest('a[href^="#"]') : null;
+    const target = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
     if (!target) return;
-    const href = target.getAttribute('href');
-    if (!href || href === '#') return;
-    const dest = document.querySelector<HTMLElement>(href);
+    const dest = resolveAnchorTarget(target.getAttribute('href'));
     if (!dest) return;
 
     e.preventDefault();

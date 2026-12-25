@@ -59,8 +59,8 @@
   --mac-green: #27c93f;
 
   /* Typography with zero-CLS metric fallbacks across macOS, Windows & Linux */
-  --font-sans: 'Manrope', 'Manrope Fallback', -apple-system, BlinkMacSystemFont, 'SF Pro Display',
-    'Segoe UI', 'Roboto', sans-serif;
+  --font-sans: 'Manrope Variable', 'Manrope', 'Manrope Fallback', -apple-system, BlinkMacSystemFont,
+    'SF Pro Display', 'Segoe UI', 'Roboto', sans-serif;
   --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', ui-monospace, SFMono-Regular, Menlo,
     Consolas, monospace;
 

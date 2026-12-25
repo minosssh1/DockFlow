@@ -4,41 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>DockFlow — Управление Dock и окнами для macOS</title>
     <meta
       name="description"
       content="Нативная macOS-утилита: сворачивание окон кликом по Dock с эффектом Джинна, полное завершение при закрытии последнего окна с сохранением вкладок и исключения для фоновых программ."
     />
-    <script>
-      (function () {
-        var root = document.documentElement;
-        var saved = null;
-        try { saved = localStorage.getItem('dockflow-theme'); } catch (e) {}
-        var isDark = saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        root.dataset.theme = isDark ? 'dark' : 'light';
-
-        // Pre-paint hardware & network tiering (prevents blur/shadow flash on low-RAM/Windows/Linux/iGPU)
-        var ua = navigator.userAgent || '';
-        var mem = navigator.deviceMemory;
-        var cores = navigator.hardwareConcurrency || 4;
-        var conn = navigator.connection;
-        var saveData = !!(conn && (conn.saveData || conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g'));
-        var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        var reducedTrans = window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
-        var isWinOrLinux = /Windows|Linux/i.test(ua) && !/Android/i.test(ua);
-        var isLowSpec = (typeof mem === 'number' && mem <= 2) || cores <= 2 || saveData;
-        var isMidOrLite =
-          isLowSpec ||
-          (typeof mem === 'number' && mem <= 4) ||
-          cores <= 4 ||
-          reducedMotion ||
-          reducedTrans ||
-          isWinOrLinux;
-
-        if (isMidOrLite) root.classList.add('perf-lite');
-        if (isLowSpec) root.classList.add('perf-low');
-      })();
-    </script>
+    <script src="./boot.js"></script>
     <link rel="icon" type="image/png" href="./assets/dockflow-icon.png" />
     <link
       rel="preload"
@@ -47,20 +23,6 @@
       type="image/webp"
       fetchpriority="high"
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&family=Manrope:wght@400..600&display=swap"
-      media="print"
-      onload="this.media='all'"
-    />
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&family=Manrope:wght@400..600&display=swap"
-      />
-    </noscript>
   </head>
   <body>
     <div id="root"></div>

@@ -38,7 +38,11 @@ export function DownloadSection() {
           </p>
 
           <div className="download-actions">
-            <a href={DOCKFLOW_META.dmgUrl} className="btn btn--primary btn--lg">
+            <a
+              href={DOCKFLOW_META.dmgUrl}
+              rel="noopener noreferrer"
+              className="btn btn--primary btn--lg"
+            >
               <Download size={18} strokeWidth={2} aria-hidden="true" />
               <span>Скачать для macOS</span>
               <span className="btn__meta">v{DOCKFLOW_META.version}</span>
@@ -47,7 +51,7 @@ export function DownloadSection() {
             <a
               href={DOCKFLOW_META.releasesUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="btn btn--ghost btn--lg"
             >
               <span>GitHub Releases</span>
@@ -56,6 +60,24 @@ export function DownloadSection() {
           </div>
 
           <p className="download-req mono">{DOCKFLOW_META.requirementsFull}</p>
+
+          <div className="download-checksum">
+            <div className="download-checksum__head">
+              <span className="download-checksum__label mono">SHA-256 · DockFlow-Installer.dmg</span>
+              <a
+                href={DOCKFLOW_META.dmgSha256Url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="download-checksum__link"
+              >
+                .sha256 ↗
+              </a>
+            </div>
+            <code className="download-checksum__hash mono">{DOCKFLOW_META.dmgSha256}</code>
+            <span className="download-checksum__hint mono">
+              shasum -a 256 DockFlow-Installer.dmg
+            </span>
+          </div>
 
           <ol className="install-steps">
             {INSTALL_STEPS.map((step) => (
@@ -74,7 +96,7 @@ export function DownloadSection() {
               <a
                 href={DOCKFLOW_META.repoUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="footer-link"
               >
                 <Github size={15} aria-hidden="true" />
@@ -83,7 +105,7 @@ export function DownloadSection() {
               <a
                 href={DOCKFLOW_META.licenseUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="footer-link"
               >
                 <span>{DOCKFLOW_META.license}</span>
@@ -91,7 +113,7 @@ export function DownloadSection() {
               <a
                 href={DOCKFLOW_META.issuesUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="footer-link"
               >
                 <span>Сообщить о баге</span>

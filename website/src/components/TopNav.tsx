@@ -21,13 +21,14 @@ export function TopNav() {
 
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystemChange = (e: MediaQueryListEvent) => {
-      let saved: string | null = null;
+      let saved: ResolvedTheme | null = null;
       try {
-        saved = localStorage.getItem('dockflow-theme');
+        const raw = localStorage.getItem('dockflow-theme');
+        saved = raw === 'dark' || raw === 'light' ? raw : null;
       } catch {
         saved = null;
       }
-      if (!saved) {
+      if (saved === null) {
         const next: ResolvedTheme = e.matches ? 'dark' : 'light';
         document.documentElement.dataset.theme = next;
         setTheme(next);
@@ -113,12 +114,16 @@ export function TopNav() {
           <a
             href={DOCKFLOW_META.repoUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="top-nav__ghost"
           >
             GitHub
           </a>
-          <a href={DOCKFLOW_META.dmgUrl} className="top-nav__cta">
+          <a
+            href={DOCKFLOW_META.dmgUrl}
+            rel="noopener noreferrer"
+            className="top-nav__cta"
+          >
             Скачать
           </a>
 
@@ -154,7 +159,7 @@ export function TopNav() {
           <a
             href={DOCKFLOW_META.repoUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="mobile-nav-drawer__link mobile-nav-drawer__link--muted"
             onClick={() => setMenuOpen(false)}
           >
