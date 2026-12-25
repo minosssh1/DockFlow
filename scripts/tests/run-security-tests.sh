@@ -3,20 +3,22 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-OUT_DIR="${DOCKFLOW_TEST_OUT:-${TMPDIR:-/tmp}/dockflow-security-test-build}"
-V250_DMG="${DOCKFLOW_V250_DMG:-$HOME/Desktop/DockFlow-2.5.0/DockFlow-Installer.dmg}"
-
 TRUST_FILE="$PROJECT_DIR/DockMinimizer/Services/TrustVerification.swift"
 TMP_ROOT="$(mktemp -d)"
+chmod 700 "$TMP_ROOT"
+OUT_DIR="${DOCKFLOW_TEST_OUT:-$TMP_ROOT/build}"
+V250_DMG="${DOCKFLOW_V250_DMG:-$HOME/Desktop/DockFlow-2.5.0/DockFlow-Installer.dmg}"
 MOUNT_DIR="$TMP_ROOT/mount"
 MNT_SYM="$TMP_ROOT/mnt-sym"
 MNT_V250="$TMP_ROOT/mnt-v250"
 SPOOF_KC="$TMP_ROOT/spoof.keychain-db"
+RELEASE_WORK_KC="$TMP_ROOT/release-test.keychain-db"
 
 cleanup() {
     hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
     hdiutil detach "$MNT_SYM" -force >/dev/null 2>&1 || true
     hdiutil detach "$MNT_V250" -force >/dev/null 2>&1 || true
+    [ -f "$RELEASE_WORK_KC" ] && security lock-keychain "$RELEASE_WORK_KC" >/dev/null 2>&1 || true
     rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
@@ -184,6 +186,46 @@ hdiutil create -volname "SymlinkTest" -srcfolder "$SYM_SRC" -ov -format UDZO "$T
 hdiutil attach "$TMP_ROOT/symlink.dmg" -nobrowse -readonly -noautoopen -mountpoint "$MNT_SYM" >/dev/null
 TOPLEVEL_SYMLINK_APP="$MNT_SYM/DockFlow.app"
 
+# 5k. Optional NO_RUNTIME_APP & UNSAFE_ENTITLEMENT_APP signed with pinned release cert
+NO_RUNTIME_APP=""
+UNSAFE_ENTITLEMENT_APP=""
+SIGN_DIR="${DOCKFLOW_SIGNING_DIR:-$HOME/.dockflow-signing}"
+if [ -f "$SIGN_DIR/dockflow-signing.keychain-db" ] && [ -f "$SIGN_DIR/keychain-password" ]; then
+    cp "$SIGN_DIR/dockflow-signing.keychain-db" "$RELEASE_WORK_KC"
+    chmod 600 "$RELEASE_WORK_KC"
+    /usr/bin/python3 - "$SIGN_DIR/keychain-password" "$RELEASE_WORK_KC" << 'PYEOF'
+import subprocess, sys
+pw_path, kc_path = sys.argv[1], sys.argv[2]
+with open(pw_path, "r", encoding="utf-8") as f:
+    pw = f.read().rstrip("\r\n")
+def esc(s):
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+cmd = f'unlock-keychain -p "{esc(pw)}" "{esc(kc_path)}"\n'
+subprocess.run(["/usr/bin/security", "-i"], input=cmd, text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PYEOF
+    PIN_SHA1_UPPER="$(echo "$PIN_SHA1" | tr 'a-f' 'A-F')"
+    NO_RUNTIME_APP="$TMP_ROOT/no-runtime.app"
+    ditto "$GENUINE_APP" "$NO_RUNTIME_APP"
+    codesign --force --keychain "$RELEASE_WORK_KC" -s "$PIN_SHA1_UPPER" -r="designated => $REQ" "$NO_RUNTIME_APP" >/dev/null 2>&1
+
+    UNSAFE_ENT_PLIST="$TMP_ROOT/unsafe.entitlements"
+    cat > "$UNSAFE_ENT_PLIST" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+    <true/>
+</dict>
+</plist>
+EOF
+    UNSAFE_ENTITLEMENT_APP="$TMP_ROOT/unsafe-entitlement.app"
+    ditto "$GENUINE_APP" "$UNSAFE_ENTITLEMENT_APP"
+    codesign --force -o runtime --entitlements "$UNSAFE_ENT_PLIST" --keychain "$RELEASE_WORK_KC" -s "$PIN_SHA1_UPPER" -r="designated => $REQ" "$UNSAFE_ENTITLEMENT_APP" >/dev/null 2>&1
+    security lock-keychain "$RELEASE_WORK_KC" >/dev/null 2>&1 || true
+    echo "   Prepared NO_RUNTIME_APP and UNSAFE_ENTITLEMENT_APP fixtures"
+fi
+
 echo "6. Testing hardened updater.sh checks (symlink + PATH-hijack + all attacks)..."
 # 6a. Hardened shell symlink check MUST reject TOPLEVEL_SYMLINK_APP
 if bash -c '
@@ -261,13 +303,21 @@ MACHO_TAMPER_APP="$MACHO_TAMPER_APP" \
 MIXED_FAT_APP="$MIXED_FAT_APP" \
 BUNDLE_SYMLINK_APP="$BUNDLE_SYMLINK_APP" \
 TOPLEVEL_SYMLINK_APP="$TOPLEVEL_SYMLINK_APP" \
+NO_RUNTIME_APP="$NO_RUNTIME_APP" \
+UNSAFE_ENTITLEMENT_APP="$UNSAFE_ENTITLEMENT_APP" \
 "$TEST_BIN"
 
-echo "8. Checking repository secret hygiene & keychain state..."
-LEAKED_FILES="$(cd "$PROJECT_DIR" && git ls-files | grep -E '\.(p12|key|pem|keychain-db)$' || true)"
+echo "8. Checking repository secret hygiene (HEAD + FULL git history) & keychain state..."
+LEAKED_FILES="$(cd "$PROJECT_DIR" && git ls-files | grep -iE '\.(p12|key|pem|keychain-db)$' || true)"
 if [ -n "$LEAKED_FILES" ]; then
     echo "❌ FAIL: Tracked secret files found:" >&2
     echo "$LEAKED_FILES" >&2
+    exit 1
+fi
+LEAKED_HISTORY="$(cd "$PROJECT_DIR" && git rev-list --all --objects | grep -iE '\.(p12|key|pem|keychain-db)$' || true)"
+if [ -n "$LEAKED_HISTORY" ]; then
+    echo "❌ FAIL: Secret files found in git history:" >&2
+    echo "$LEAKED_HISTORY" >&2
     exit 1
 fi
 LEAKED_TEXT="$(cd "$PROJECT_DIR" && git grep -nIE 'BEGIN [A-Z0-9 ]*PRIVATE KEY' -- ':!scripts/tests/run-security-tests.sh' || true)"
@@ -276,7 +326,7 @@ if [ -n "$LEAKED_TEXT" ]; then
     echo "$LEAKED_TEXT" >&2
     exit 1
 fi
-echo "✅ repo secret hygiene passed"
+echo "✅ repo secret hygiene (HEAD + full history) passed"
 
 echo "9. Checking build-dmg.sh rejects commented-out stale SHA-1 pin..."
 FAKE_TRUST="$TMP_ROOT/FakeTrust.swift"

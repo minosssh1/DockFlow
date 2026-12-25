@@ -1,5 +1,6 @@
 import Cocoa
 import CryptoKit
+import os
 
 /// Automatic update check interval policy.
 enum UpdateCheckPolicy: String, CaseIterable {
@@ -78,10 +79,15 @@ final class UpdateService: ObservableObject {
 
     private let lastCheckKey = "lastUpdateCheckTime"
     private let checkPolicyKey = "updateCheckPolicy"
-    private let etagKey = "lastUpdateETag"
-    private let cachedReleaseKey = "lastUpdateCachedReleaseData"
+    private let legacyETagKey = "lastUpdateETag"
+    private let legacyCachedReleaseKey = "lastUpdateCachedReleaseData"
+    private let etagCacheLock = OSAllocatedUnfairLock<(etag: String?, release: GitHubRelease?)>(initialState: (nil, nil))
 
     private init() {
+        // Purge any legacy unauthenticated ETag cache persisted in UserDefaults.
+        UserDefaults.standard.removeObject(forKey: legacyETagKey)
+        UserDefaults.standard.removeObject(forKey: legacyCachedReleaseKey)
+
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             currentVersion = version
         } else {
@@ -104,22 +110,43 @@ final class UpdateService: ObservableObject {
         }
     }
 
-    /// Creates a private 0700 staging subdirectory inside the user's Caches folder.
+    /// Verifies that a path refers to a non-symlink regular file.
+    private static func isRegularNonSymlinkFile(atPath path: String) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// Creates a private 0700 staging subdirectory inside the user's Caches folder, rejecting symlinks.
     static func createPrivateStagingDirectory() -> URL? {
         guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return nil
         }
-        let dir = cachesDir
-            .appendingPathComponent("com.dockflow.app", isDirectory: true)
-            .appendingPathComponent("Updates", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fm = FileManager.default
+        let appCacheDir = cachesDir.appendingPathComponent("com.dockflow.app", isDirectory: true)
+        let updatesDir = appCacheDir.appendingPathComponent("Updates", isDirectory: true)
+        let stageDir = updatesDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+
         do {
-            try FileManager.default.createDirectory(
-                at: dir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            return dir
+            for component in [appCacheDir, updatesDir, stageDir] {
+                var st = stat()
+                if lstat(component.path, &st) == 0 {
+                    guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                        return nil
+                    }
+                    _ = chmod(component.path, 0o700)
+                } else {
+                    try fm.createDirectory(
+                        at: component,
+                        withIntermediateDirectories: true,
+                        attributes: [.posixPermissions: 0o700]
+                    )
+                    guard lstat(component.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
+                        return nil
+                    }
+                }
+            }
+            return stageDir
         } catch {
             return nil
         }
@@ -162,12 +189,12 @@ final class UpdateService: ObservableObject {
             if let assets = release.assets {
                 if let dmgAsset = assets.first(where: { $0.name.hasSuffix(".dmg") }),
                    let dmgCandidate = URL(string: dmgAsset.browserDownloadUrl),
-                   UpdateURLValidator.isTrustedAssetDownloadURL(dmgCandidate) {
+                   UpdateURLValidator.isTrustedAssetDownloadURL(dmgCandidate, owner: githubOwner, repo: githubRepo) {
                     foundDmgURL = dmgCandidate
                     let exactShaName = "\(dmgAsset.name).sha256"
                     if let shaAsset = assets.first(where: { $0.name == exactShaName }) ?? assets.first(where: { $0.name.hasSuffix(".sha256") }),
                        let shaCandidate = URL(string: shaAsset.browserDownloadUrl),
-                       UpdateURLValidator.isTrustedAssetDownloadURL(shaCandidate) {
+                       UpdateURLValidator.isTrustedAssetDownloadURL(shaCandidate, owner: githubOwner, repo: githubRepo) {
                         foundShaURL = shaCandidate
                     }
                 }
@@ -204,27 +231,48 @@ final class UpdateService: ObservableObject {
         }
     }
 
-    /// Downloads the release `.sha256` file and verifies the downloaded DMG digest before mounting.
+    /// Downloads the release `.sha256` file (bounded to 4 KB) and verifies the downloaded DMG digest before mounting.
     func verifyDMGChecksum(dmgURL: URL, sha256URL: URL?) async throws {
         guard let sha256URL else {
             throw UpdateError.checksumMissing
         }
-        guard UpdateURLValidator.isTrustedAssetDownloadURL(sha256URL) else {
+        guard UpdateURLValidator.isTrustedAssetDownloadURL(sha256URL, owner: githubOwner, repo: githubRepo) else {
             throw UpdateError.untrustedURL
+        }
+        guard Self.isRegularNonSymlinkFile(atPath: dmgURL.path) else {
+            throw UpdateError.stagingDirectoryError
         }
 
         let guardDelegate = UpdateRedirectGuardDelegate()
         let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 60
         let guardedSession = URLSession(configuration: config, delegate: guardDelegate, delegateQueue: nil)
         defer { guardedSession.finishTasksAndInvalidate() }
 
+        let maxShaBytes = 4096
         var request = URLRequest(url: sha256URL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 30
-        let (shaData, response) = try await guardedSession.data(for: request)
+        let (byteStream, response) = try await guardedSession.bytes(for: request)
         guard let httpResp = response as? HTTPURLResponse, httpResp.statusCode == 200 else {
             throw UpdateError.checksumMissing
+        }
+        if httpResp.expectedContentLength > Int64(maxShaBytes) {
+            throw UpdateError.invalidResponse
+        }
+
+        var shaData = Data()
+        shaData.reserveCapacity(128)
+        for try await byte in byteStream {
+            if shaData.count >= maxShaBytes {
+                throw UpdateError.invalidResponse
+            }
+            shaData.append(byte)
         }
 
         guard let shaText = String(data: shaData, encoding: .utf8)?
@@ -244,27 +292,40 @@ final class UpdateService: ObservableObject {
         }
     }
 
-    /// Mounts the downloaded DMG read-only and verifies the embedded app against the pinned release certificate
-    /// and (when supplied) enforces strictly newer `CFBundleShortVersionString` to block downgrade attacks.
-    func verifyDMGSignature(dmgURL: URL, minimumNewerThan currentVersion: String? = nil) async throws {
+    /// Mounts the downloaded DMG once read-only, verifies the embedded app against the pinned release certificate
+    /// and signed `Info.plist` (enforcing strictly newer SemVer when supplied), stages a verified copy inside
+    /// `<stageDir>/verified/DockFlow.app`, detaches the DMG immediately, and re-verifies the staged copy.
+    func verifyDMGSignature(dmgURL: URL, minimumNewerThan currentVersion: String? = nil) async throws -> URL {
+        guard Self.isRegularNonSymlinkFile(atPath: dmgURL.path) else {
+            throw UpdateError.stagingDirectoryError
+        }
+
         let stageDir = dmgURL.deletingLastPathComponent()
         let mountDir = stageDir.appendingPathComponent("preflight-mount")
+        let verifiedParentDir = stageDir.appendingPathComponent("verified", isDirectory: true)
+        let verifiedAppURL = verifiedParentDir.appendingPathComponent("DockFlow.app", isDirectory: true)
         let attachProcess = Process()
         let versionChecker = self
 
-        try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
                 let fm = FileManager.default
 
                 try? fm.removeItem(at: mountDir)
+                try? fm.removeItem(at: verifiedParentDir)
                 try fm.createDirectory(at: mountDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try fm.createDirectory(at: verifiedParentDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-                defer {
-                    // Always attempt detach even if attach was terminated right after kernel mount.
+                var detached = false
+                var attachDevEntry: String?
+                let detachImage: () -> Void = {
+                    guard !detached else { return }
+                    detached = true
+                    let target = attachDevEntry ?? mountDir.path
                     let detach = Process()
                     detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-                    detach.arguments = ["detach", mountDir.path, "-force"]
+                    detach.arguments = ["detach", target, "-force"]
                     detach.standardInput = FileHandle.nullDevice
                     detach.standardOutput = FileHandle.nullDevice
                     detach.standardError = FileHandle.nullDevice
@@ -273,24 +334,41 @@ final class UpdateService: ObservableObject {
                     try? fm.removeItem(at: mountDir)
                 }
 
+                defer {
+                    detachImage()
+                }
+
                 try Task.checkCancellation()
+                let attachPipe = Pipe()
                 attachProcess.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
                 attachProcess.arguments = [
-                    "attach", dmgURL.path,
+                    "attach", "-plist",
                     "-nobrowse", "-readonly", "-noautoopen", "-noautoopenro",
                     "-owners", "off",
-                    "-mountpoint", mountDir.path
+                    "-mountpoint", mountDir.path,
+                    "--", dmgURL.path
                 ]
                 attachProcess.standardInput = FileHandle.nullDevice
-                attachProcess.standardOutput = FileHandle.nullDevice
+                attachProcess.standardOutput = attachPipe
                 attachProcess.standardError = FileHandle.nullDevice
                 do {
                     try attachProcess.run()
-                    attachProcess.waitUntilExit()
                 } catch {
                     try Task.checkCancellation()
                     LogService.shared.log(level: .error, category: "UpdateService", message: "Preflight hdiutil attach failed to launch: \(error.localizedDescription)")
                     throw UpdateError.signatureUntrusted
+                }
+                let plistData = attachPipe.fileHandleForReading.readDataToEndOfFile()
+                attachProcess.waitUntilExit()
+
+                if let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+                   let entities = plistObj["system-entities"] as? [[String: Any]] {
+                    for entity in entities {
+                        if let dev = entity["dev-entry"] as? String, dev.hasPrefix("/dev/disk") {
+                            attachDevEntry = dev
+                            break
+                        }
+                    }
                 }
 
                 if attachProcess.terminationStatus != 0 {
@@ -304,23 +382,69 @@ final class UpdateService: ObservableObject {
                 guard let attrs = try? fm.attributesOfItem(atPath: appURL.path),
                       let fileType = attrs[.type] as? FileAttributeType,
                       fileType == .typeDirectory,
-                      appURL.resolvingSymlinksInPath().path == mountDir.resolvingSymlinksInPath().appendingPathComponent("DockFlow.app").path,
-                      let bundle = Bundle(url: appURL),
-                      bundle.bundleIdentifier == CodeSignatureVerifier.bundleIdentifier else {
+                      appURL.resolvingSymlinksInPath().path == mountDir.resolvingSymlinksInPath().appendingPathComponent("DockFlow.app").path else {
                     LogService.shared.log(level: .error, category: "UpdateService", message: "Preflight DMG missing valid non-symlink DockFlow.app bundle")
                     throw UpdateError.signatureUntrusted
                 }
 
-                switch CodeSignatureVerifier.verify(appAt: appURL) {
-                case .success:
+                // Cryptographically verify bundle and extract signed Info.plist BEFORE touching Bundle(url:).
+                let signedPlist: [String: Any]
+                switch CodeSignatureVerifier.verifyAndExtractSignedInfo(appAt: appURL) {
+                case .success(let plist):
+                    signedPlist = plist
                     LogService.shared.log(category: "UpdateService", message: "Preflight DMG signature verified against pinned release certificate")
                 case .failure(let failure):
                     LogService.shared.log(level: .error, category: "UpdateService", message: "Preflight DMG signature rejected: \(failure)")
                     throw UpdateError.signatureUntrusted
                 }
 
-                // Ensure the downloaded app contains a slice for the current CPU architecture (arm64 or x86_64).
-                let archs = bundle.executableArchitectures ?? []
+                if let currentVersion {
+                    guard let dmgVersion = signedPlist["CFBundleShortVersionString"] as? String,
+                          versionChecker.isNewerVersion(dmgVersion, than: currentVersion) else {
+                        LogService.shared.log(level: .error, category: "UpdateService", message: "Preflight DMG rejected: embedded version is not newer than \(currentVersion)")
+                        throw UpdateError.downgradeRejected
+                    }
+                }
+
+                // Stage the verified bundle once so updater.sh never re-mounts the untrusted DMG.
+                let ditto = Process()
+                ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                ditto.arguments = [appURL.path, verifiedAppURL.path]
+                ditto.standardInput = FileHandle.nullDevice
+                ditto.standardOutput = FileHandle.nullDevice
+                ditto.standardError = FileHandle.nullDevice
+                do {
+                    try ditto.run()
+                    ditto.waitUntilExit()
+                } catch {
+                    throw UpdateError.stagingDirectoryError
+                }
+                guard ditto.terminationStatus == 0 else {
+                    throw UpdateError.stagingDirectoryError
+                }
+
+                // Detach DMG immediately after staging.
+                detachImage()
+
+                // Re-verify the staged copy before trusting its executable metadata or handing it to updater.sh.
+                let stagedSignedPlist: [String: Any]
+                switch CodeSignatureVerifier.verifyAndExtractSignedInfo(appAt: verifiedAppURL) {
+                case .success(let plist):
+                    stagedSignedPlist = plist
+                case .failure(let failure):
+                    try? fm.removeItem(at: verifiedParentDir)
+                    LogService.shared.log(level: .error, category: "UpdateService", message: "Staged app re-verification failed: \(failure)")
+                    throw UpdateError.signatureUntrusted
+                }
+
+                guard let stagedBundle = Bundle(url: verifiedAppURL),
+                      stagedBundle.bundleIdentifier == CodeSignatureVerifier.bundleIdentifier else {
+                    try? fm.removeItem(at: verifiedParentDir)
+                    throw UpdateError.signatureUntrusted
+                }
+
+                // Ensure the verified staged app contains a slice for the current CPU architecture (arm64 or x86_64).
+                let archs = stagedBundle.executableArchitectures ?? []
                 #if arch(arm64)
                 let requiredArch: NSNumber? = NSNumber(value: NSBundleExecutableArchitectureARM64)
                 #elseif arch(x86_64)
@@ -329,17 +453,20 @@ final class UpdateService: ObservableObject {
                 let requiredArch: NSNumber? = nil
                 #endif
                 if let requiredArch, !archs.contains(requiredArch) {
+                    try? fm.removeItem(at: verifiedParentDir)
                     LogService.shared.log(level: .error, category: "UpdateService", message: "Preflight DMG missing slice for current CPU architecture")
                     throw UpdateError.incompatibleArchitecture
                 }
 
                 if let currentVersion {
-                    guard let dmgVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
-                          versionChecker.isNewerVersion(dmgVersion, than: currentVersion) else {
-                        LogService.shared.log(level: .error, category: "UpdateService", message: "Preflight DMG rejected: embedded version is not newer than \(currentVersion)")
+                    guard let stagedVersion = stagedSignedPlist["CFBundleShortVersionString"] as? String,
+                          versionChecker.isNewerVersion(stagedVersion, than: currentVersion) else {
+                        try? fm.removeItem(at: verifiedParentDir)
                         throw UpdateError.downgradeRejected
                     }
                 }
+
+                return verifiedAppURL
             }.value
         } onCancel: {
             if attachProcess.isRunning {
@@ -357,7 +484,7 @@ final class UpdateService: ObservableObject {
         }
     }
 
-    /// Resolves a writable `.app` target path before launching the updater helper.
+    /// Resolves a writable non-symlink `.app` target path before launching the updater helper.
     static func resolveWritableInstallTarget(
         bundlePath: String = Bundle.main.bundlePath,
         applicationsDir: String = "/Applications"
@@ -369,56 +496,125 @@ final class UpdateService: ObservableObject {
             candidate = bundlePath
         }
 
+        guard candidate.hasSuffix(".app") else {
+            throw UpdateError.installLocationNotWritable
+        }
+
         let fm = FileManager.default
-        let parentDir = (candidate as NSString).deletingLastPathComponent
+        let resolvedCandidate = URL(fileURLWithPath: candidate).resolvingSymlinksInPath().path
+        let parentDir = (resolvedCandidate as NSString).deletingLastPathComponent
         guard fm.isWritableFile(atPath: parentDir) else {
             throw UpdateError.installLocationNotWritable
         }
-        if fm.fileExists(atPath: candidate), !fm.isWritableFile(atPath: candidate) {
-            throw UpdateError.installLocationNotWritable
+        if fm.fileExists(atPath: candidate) {
+            guard let attrs = try? fm.attributesOfItem(atPath: candidate),
+                  let fileType = attrs[.type] as? FileAttributeType,
+                  fileType == .typeDirectory,
+                  fm.isWritableFile(atPath: candidate) else {
+                throw UpdateError.installLocationNotWritable
+            }
         }
         return candidate
     }
 
-    /// Installs the verified DMG onto a writable target path using a private 0700 staging directory.
-    func applyUpdateAndRestart(dmgPath: String) throws {
+    /// Installs the already-mounted & pre-verified `DockFlow.app` copy onto a writable target path
+    /// without re-mounting the DMG (eliminating double-mount TOCTOU).
+    func applyUpdateAndRestart(verifiedAppURL: URL) throws {
         let targetAppPath = try Self.resolveWritableInstallTarget()
-        let dmgURL = URL(fileURLWithPath: dmgPath)
-        let stageDirURL = dmgURL.deletingLastPathComponent()
+        let fm = FileManager.default
 
-        if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            let expectedRoot = cachesDir
-                .appendingPathComponent("com.dockflow.app", isDirectory: true)
-                .appendingPathComponent("Updates", isDirectory: true)
-                .standardizedFileURL
-            guard stageDirURL.standardizedFileURL.path.hasPrefix(expectedRoot.path + "/") else {
-                throw UpdateError.stagingDirectoryError
-            }
+        guard let cachesDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            throw UpdateError.stagingDirectoryError
+        }
+        let expectedRoot = cachesDir
+            .appendingPathComponent("com.dockflow.app", isDirectory: true)
+            .appendingPathComponent("Updates", isDirectory: true)
+            .resolvingSymlinksInPath()
+
+        let resolvedVerified = verifiedAppURL.resolvingSymlinksInPath()
+        let verifiedParentDir = verifiedAppURL.deletingLastPathComponent()
+        let stageDirURL = verifiedParentDir.deletingLastPathComponent()
+        let resolvedStageDir = stageDirURL.resolvingSymlinksInPath()
+
+        guard resolvedStageDir.path.hasPrefix(expectedRoot.path + "/"),
+              resolvedVerified.path == resolvedStageDir.appendingPathComponent("verified/DockFlow.app").path else {
+            throw UpdateError.stagingDirectoryError
+        }
+        guard let appAttrs = try? fm.attributesOfItem(atPath: verifiedAppURL.path),
+              (appAttrs[.type] as? FileAttributeType) == .typeDirectory else {
+            throw UpdateError.stagingDirectoryError
         }
 
         let scriptURL = stageDirURL.appendingPathComponent("updater.sh")
+        let expectedLeafSHA256 = CodeSignatureVerifier.trustedLeafCertificateSHA256
 
         let scriptContent = """
         #!/bin/bash
+        umask 077
         set -euo pipefail
         export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 
-        DMG_PATH="$1"
+        VERIFIED_APP="$1"
         CALLER_PID="$2"
         TARGET_APP="$3"
         STAGE_DIR="$4"
-        MOUNT_DIR="$STAGE_DIR/mount"
         BACKUP_APP="$STAGE_DIR/DockFlow.app.bak"
-        STAGED_NEW="${TARGET_APP}.new.$$"
+        EXPECTED_SHA256="\(expectedLeafSHA256)"
+        TARGET_STAGE_DIR=""
+        STAGED_NEW=""
 
         LOG_DIR="$HOME/Library/Logs/DockFlow"
-        mkdir -p -m 700 "$LOG_DIR"
         LOG_FILE="$LOG_DIR/updater.log"
-        if [ -f "$LOG_FILE" ] && [ "$(/usr/bin/stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -gt 131072 ]; then
-            : > "$LOG_FILE"
+        if [ ! -L "$LOG_DIR" ]; then
+            /bin/mkdir -p -m 700 "$LOG_DIR" 2>/dev/null || true
+            if [ -d "$LOG_DIR" ] && [ ! -L "$LOG_DIR" ] && [ ! -L "$LOG_FILE" ]; then
+                if [ -f "$LOG_FILE" ] && [ "$(/usr/bin/stat -f%z "$LOG_FILE" 2>/dev/null || echo 0)" -gt 131072 ]; then
+                    : > "$LOG_FILE"
+                fi
+                exec >>"$LOG_FILE" 2>&1
+            else
+                exec >/dev/null 2>&1
+            fi
+        else
+            exec >/dev/null 2>&1
         fi
-        exec >>"$LOG_FILE" 2>&1
         echo "[$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')] Starting update for $TARGET_APP"
+
+        verify_bundle() {
+            local APP_PATH="$1"
+            if [ -L "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+                echo "ERROR: bundle missing or symlink: $APP_PATH"
+                return 1
+            fi
+            if ! /usr/bin/codesign --verify --deep --strict --all-architectures -R='\(CodeSignatureVerifier.trustedReleaseRequirement)' "$APP_PATH"; then
+                echo "ERROR: codesign pinned requirement verification failed for $APP_PATH"
+                return 1
+            fi
+            local SIGN_INFO
+            SIGN_INFO="$(/usr/bin/codesign -dvvv "$APP_PATH" 2>&1)"
+            if ! echo "$SIGN_INFO" | /usr/bin/grep -qE 'flags=.*\\(runtime\\)'; then
+                echo "ERROR: Hardened Runtime missing on $APP_PATH"
+                return 1
+            fi
+            local CERT_DIR
+            CERT_DIR="$(/usr/bin/mktemp -d "$STAGE_DIR/cert-check.XXXXXX")"
+            /bin/chmod 700 "$CERT_DIR"
+            /usr/bin/codesign --display --extract-certificates="$CERT_DIR/cert-" "$APP_PATH" >/dev/null 2>&1 || {
+                /bin/rm -rf "$CERT_DIR"
+                echo "ERROR: failed to extract certificate chain"
+                return 1
+            }
+            local LEAF_SHA256=""
+            if [ -f "$CERT_DIR/cert-0" ]; then
+                LEAF_SHA256="$(/usr/bin/openssl x509 -inform DER -in "$CERT_DIR/cert-0" -noout -fingerprint -sha256 | /usr/bin/sed 's/.*=//; s/://g' | /usr/bin/tr 'A-F' 'a-f')"
+            fi
+            /bin/rm -rf "$CERT_DIR"
+            if [ "$LEAF_SHA256" != "$EXPECTED_SHA256" ]; then
+                echo "ERROR: leaf SHA-256 mismatch (got $LEAF_SHA256)"
+                return 1
+            fi
+            return 0
+        }
 
         # Bounded wait (max 10s) for caller process exit; abort instead of overwriting a live process.
         if [ -n "$CALLER_PID" ]; then
@@ -434,41 +630,38 @@ final class UpdateService: ObservableObject {
         fi
 
         cleanup() {
-            /usr/bin/hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
-            /bin/rm -rf "$STAGED_NEW" >/dev/null 2>&1 || true
+            [ -n "$TARGET_STAGE_DIR" ] && /bin/rm -rf "$TARGET_STAGE_DIR" >/dev/null 2>&1 || true
             /bin/rm -rf "$STAGE_DIR" >/dev/null 2>&1 || true
         }
         trap cleanup EXIT
 
-        /usr/bin/hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
-        /bin/mkdir -p -m 700 "$MOUNT_DIR"
-        /usr/bin/hdiutil attach "$DMG_PATH" -nobrowse -readonly -noautoopen -noautoopenro -owners off -mountpoint "$MOUNT_DIR" </dev/null
-
-        NEW_APP="$MOUNT_DIR/DockFlow.app"
-        if [ -L "$NEW_APP" ] || [ ! -d "$NEW_APP" ]; then
-            echo "ERROR: DockFlow.app is missing or a symlink"
-            [ -d "$TARGET_APP" ] && /usr/bin/open "$TARGET_APP" || true
-            exit 1
-        fi
-        REAL_MOUNT="$(/bin/realpath "$MOUNT_DIR")"
-        REAL_APP="$(/bin/realpath "$NEW_APP")"
-        if [ "$REAL_APP" != "$REAL_MOUNT/DockFlow.app" ]; then
-            echo "ERROR: DockFlow.app escaped mountpoint"
+        REAL_STAGE="$(/bin/realpath "$STAGE_DIR")"
+        REAL_VERIFIED="$(/bin/realpath "$VERIFIED_APP")"
+        if [ "$REAL_VERIFIED" != "$REAL_STAGE/verified/DockFlow.app" ]; then
+            echo "ERROR: Verified app escaped staging directory"
             [ -d "$TARGET_APP" ] && /usr/bin/open "$TARGET_APP" || true
             exit 1
         fi
 
-        # Verify code signature integrity against the pinned release certificate before replacing
-        if ! /usr/bin/codesign --verify --deep --strict --all-architectures -R='\(CodeSignatureVerifier.trustedReleaseRequirement)' "$NEW_APP"; then
-            echo "ERROR: codesign pinned requirement verification failed"
+        if ! verify_bundle "$VERIFIED_APP"; then
             [ -d "$TARGET_APP" ] && /usr/bin/open "$TARGET_APP" || true
             exit 1
         fi
 
-        # Stage on the target filesystem first so we never delete TARGET_APP before copy succeeds.
-        /bin/rm -rf "$STAGED_NEW"
-        if ! /usr/bin/ditto "$NEW_APP" "$STAGED_NEW"; then
+        # Stage on the target filesystem inside a randomized 0700 directory so no predictable path exists.
+        TARGET_PARENT="$(/usr/bin/dirname "$TARGET_APP")"
+        TARGET_STAGE_DIR="$(/usr/bin/mktemp -d "$TARGET_PARENT/.DockFlow-stage.XXXXXX")"
+        /bin/chmod 700 "$TARGET_STAGE_DIR"
+        STAGED_NEW="$TARGET_STAGE_DIR/DockFlow.app"
+
+        if ! /usr/bin/ditto "$VERIFIED_APP" "$STAGED_NEW"; then
             echo "ERROR: ditto failed staging $STAGED_NEW"
+            [ -d "$TARGET_APP" ] && /usr/bin/open "$TARGET_APP" || true
+            exit 1
+        fi
+
+        # Re-verify the staged copy immediately before swapping into place.
+        if ! verify_bundle "$STAGED_NEW"; then
             [ -d "$TARGET_APP" ] && /usr/bin/open "$TARGET_APP" || true
             exit 1
         fi
@@ -494,12 +687,14 @@ final class UpdateService: ObservableObject {
 
         do {
             try scriptContent.write(to: scriptURL, atomically: true, encoding: .utf8)
-            _ = chmod(scriptURL.path, 0o700)
+            guard chmod(scriptURL.path, 0o700) == 0 else {
+                throw UpdateError.stagingDirectoryError
+            }
 
             let currentPID = String(ProcessInfo.processInfo.processIdentifier)
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [scriptURL.path, dmgPath, currentPID, targetAppPath, stageDirURL.path]
+            process.arguments = [scriptURL.path, verifiedAppURL.path, currentPID, targetAppPath, stageDirURL.path]
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
@@ -528,27 +723,34 @@ final class UpdateService: ObservableObject {
 
     private func fetchLatestRelease() async throws -> GitHubRelease {
         var request = URLRequest(url: apiURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
         request.setValue("DockFlow/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 30
 
-        let cachedData = UserDefaults.standard.data(forKey: cachedReleaseKey)
-        if let etag = UserDefaults.standard.string(forKey: etagKey), cachedData != nil {
+        let cached = etagCacheLock.withLock { $0 }
+        if let etag = cached.etag, cached.release != nil {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let apiDelegate = APIRedirectGuardDelegate()
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: config, delegate: apiDelegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw UpdateError.invalidResponse
         }
 
-        if httpResponse.statusCode == 304, let cachedData {
-            if let decoded = try? JSONDecoder().decode(GitHubRelease.self, from: cachedData) {
-                return decoded
-            }
-            UserDefaults.standard.removeObject(forKey: etagKey)
-            UserDefaults.standard.removeObject(forKey: cachedReleaseKey)
-            throw UpdateError.decodingError
+        if httpResponse.statusCode == 304, let cachedRelease = cached.release {
+            return cachedRelease
         }
 
         if httpResponse.statusCode == 403 || httpResponse.statusCode == 429 {
@@ -562,8 +764,10 @@ final class UpdateService: ObservableObject {
 
         let decoded = try JSONDecoder().decode(GitHubRelease.self, from: data)
         if let etag = httpResponse.value(forHTTPHeaderField: "ETag") {
-            UserDefaults.standard.set(etag, forKey: etagKey)
-            UserDefaults.standard.set(data, forKey: cachedReleaseKey)
+            etagCacheLock.withLock {
+                $0.etag = etag
+                $0.release = decoded
+            }
         }
         return decoded
     }
@@ -638,38 +842,9 @@ final class UpdateService: ObservableObject {
         )
     }
 
-    /// SemVer comparison supporting pre-release tags (e.g., `1.0.6-beta.1` < `1.0.6`).
+    /// Strict SemVer 2.0.0 comparison delegating to shared `SemVer.isNewer`.
     func isNewerVersion(_ newVersion: String, than currentVersion: String) -> Bool {
-        func splitVersion(_ raw: String) -> (nums: [Int], pre: String?) {
-            let parts = raw.split(separator: "-", maxSplits: 1)
-            let core = String(parts[0])
-            let pre = parts.count > 1 ? String(parts[1]) : nil
-            let nums = core.split(separator: ".").compactMap { Int($0) }
-            return (nums, pre)
-        }
-
-        let newV = splitVersion(newVersion)
-        let curV = splitVersion(currentVersion)
-        let maxCount = max(newV.nums.count, curV.nums.count)
-
-        for i in 0..<maxCount {
-            let n = i < newV.nums.count ? newV.nums[i] : 0
-            let c = i < curV.nums.count ? curV.nums[i] : 0
-            if n > c { return true }
-            if n < c { return false }
-        }
-
-        // Core numbers are equal: stable release (pre == nil) is newer than pre-release
-        switch (curV.pre, newV.pre) {
-        case (.some, .none):
-            return true
-        case (.none, .some):
-            return false
-        case (.some(let curPre), .some(let newPre)):
-            return newPre.compare(curPre, options: .numeric) == .orderedDescending
-        case (.none, .none):
-            return false
-        }
+        SemVer.isNewer(newVersion, than: currentVersion)
     }
 }
 
@@ -724,6 +899,29 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+}
+
+/// Restricts GitHub API metadata redirects strictly to `https://api.github.com`.
+private final class APIRedirectGuardDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let targetURL = request.url,
+              targetURL.scheme?.lowercased() == "https",
+              targetURL.user == nil,
+              targetURL.password == nil,
+              targetURL.port == nil,
+              targetURL.host?.lowercased() == "api.github.com" else {
+            LogService.shared.log(level: .error, category: "UpdateService", message: "Blocked untrusted API redirect during update check")
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 }
 

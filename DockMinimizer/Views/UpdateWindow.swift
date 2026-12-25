@@ -184,7 +184,11 @@ final class UpdateDownloader: NSObject, URLSessionDownloadDelegate {
         }
         stageDirectory = stageDir
 
-        let config = URLSessionConfiguration.default
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 300
         let newSession = URLSession(configuration: config, delegate: self, delegateQueue: .main)

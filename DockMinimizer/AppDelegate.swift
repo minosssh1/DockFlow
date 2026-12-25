@@ -8,6 +8,20 @@ private enum LegacyDefaultsMigrator {
     private static let legacySuite = "com.jacktony.dockminimizer"
     private static let markerKey = "migratedFromLegacyBundle_v1"
 
+    private static let boolKeys: Set<String> = [
+        "loggingEnabled",
+        "showPanelOnLaunch",
+        "quitOnCloseButton",
+        "hapticFeedbackEnabled"
+    ]
+    private static let allowedLanguages: Set<String> = Set(AppLanguage.allCases.map(\.rawValue))
+    private static let allowedMiddleClickActions: Set<String> = ["newWindow", "quitApp", "hideApp", "disabled"]
+    private static let allowedUpdatePolicies: Set<String> = Set(UpdateCheckPolicy.allCases.map(\.rawValue))
+
+    private static func isExactBool(_ value: Any) -> Bool {
+        CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID()
+    }
+
     static func migrateIfNeeded() {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: markerKey) else { return }
@@ -27,8 +41,45 @@ private enum LegacyDefaultsMigrator {
         ]
 
         for key in keysToMigrate {
-            if defaults.object(forKey: key) == nil, let oldValue = oldDefaults.object(forKey: key) {
-                defaults.set(oldValue, forKey: key)
+            guard defaults.object(forKey: key) == nil, let oldValue = oldDefaults.object(forKey: key) else {
+                continue
+            }
+            if boolKeys.contains(key) {
+                if isExactBool(oldValue), let boolVal = oldValue as? Bool {
+                    defaults.set(boolVal, forKey: key)
+                }
+            } else if key == "appLanguage" {
+                if let str = oldValue as? String, allowedLanguages.contains(str) {
+                    defaults.set(str, forKey: key)
+                }
+            } else if key == "middleClickAction" {
+                if let str = oldValue as? String, allowedMiddleClickActions.contains(str) {
+                    defaults.set(str, forKey: key)
+                }
+            } else if key == "updateCheckPolicy" {
+                if let str = oldValue as? String, allowedUpdatePolicies.contains(str) {
+                    defaults.set(str, forKey: key)
+                }
+            } else if key == "lastUpdateCheckTime" {
+                if let date = oldValue as? Date {
+                    defaults.set(date, forKey: key)
+                }
+            } else if key == "quitOnCloseExcludedBundleIDs" {
+                if let list = oldValue as? [String] {
+                    let sanitized = list
+                        .prefix(200)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { bid in
+                            !bid.isEmpty && bid.count <= 256 && bid.unicodeScalars.allSatisfy { s in
+                                let v = s.value
+                                return (v >= 48 && v <= 57)
+                                    || (v >= 65 && v <= 90)
+                                    || (v >= 97 && v <= 122)
+                                    || v == 46 || v == 45 || v == 95
+                            }
+                        }
+                    defaults.set(sanitized, forKey: key)
+                }
             }
         }
     }
@@ -982,7 +1033,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                         )
                         try Task.checkCancellation()
 
-                        try await self.updateService.verifyDMGSignature(
+                        let verifiedAppURL = try await self.updateService.verifyDMGSignature(
                             dmgURL: stagedDMG,
                             minimumNewerThan: currentInstalledVersion
                         )
@@ -1002,7 +1053,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
                                 try? FileManager.default.removeItem(at: stageDir)
                                 return
                             }
-                            try self.updateService.applyUpdateAndRestart(dmgPath: stagedDMG.path)
+                            try self.updateService.applyUpdateAndRestart(verifiedAppURL: verifiedAppURL)
                             self.updateWindow?.close()
                             self.updateWindow = nil
                             self.updateDownloader = nil

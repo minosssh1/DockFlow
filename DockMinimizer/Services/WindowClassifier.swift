@@ -27,12 +27,14 @@ enum AXHelper {
         return wid
     }
 
-    static func copyValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
+    static func copyValueWithStatus(_ element: AXUIElement, _ attribute: String) -> (AXError, AnyObject?) {
         var value: AnyObject?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value
+        let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return (status, status == .success ? value : nil)
+    }
+
+    static func copyValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
+        copyValueWithStatus(element, attribute).1
     }
 
     static func copyString(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -86,7 +88,18 @@ enum AppPolicy {
         "com.apple.dock",
         "com.apple.loginwindow",
         "com.apple.SystemUIServer",
-        "com.apple.WindowManager"
+        "com.apple.WindowManager",
+        "com.apple.SecurityAgent",
+        "com.apple.controlcenter",
+        "com.apple.Spotlight",
+        "com.apple.notificationcenterui",
+        "com.apple.installer",
+        "com.apple.SetupAssistant",
+        "com.apple.CoreServicesUIAgent",
+        "com.apple.UserNotificationCenter",
+        "com.apple.universalaccessAuthWarn",
+        "com.apple.systempreferences",
+        "com.apple.SystemPreferences"
     ]
 
     /// Browsers that require pre-close termination (⌘Q) on their last window to preserve tabs/sessions.
@@ -129,20 +142,26 @@ enum AppPolicy {
         if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
             return true
         }
-        if let bid = app.bundleIdentifier {
-            if bid == Bundle.main.bundleIdentifier || bid == "com.dockflow.app" || bid == "com.jacktony.dockminimizer" {
+        // Fail-safe: never auto-quit unidentified processes without a bundle identifier.
+        guard let bid = app.bundleIdentifier, !bid.isEmpty else {
+            return true
+        }
+        if bid == Bundle.main.bundleIdentifier || bid == "com.dockflow.app" || bid == "com.jacktony.dockminimizer" {
+            return true
+        }
+        if systemExcludedBundleIDs.contains(bid) {
+            return true
+        }
+        if let bundlePath = app.bundleURL?.resolvingSymlinksInPath().path,
+           bundlePath.hasPrefix("/System/Library/CoreServices/") {
+            return true
+        }
+        if includeUserAndMenuBarExclusions {
+            if residentMenuBarBundleIDs.contains(bid) {
                 return true
             }
-            if systemExcludedBundleIDs.contains(bid) {
+            if AppExclusionManager.shared.isExcluded(bundleIdentifier: bid) {
                 return true
-            }
-            if includeUserAndMenuBarExclusions {
-                if residentMenuBarBundleIDs.contains(bid) {
-                    return true
-                }
-                if AppExclusionManager.shared.isExcluded(bundleIdentifier: bid) {
-                    return true
-                }
             }
         }
         if includeUserAndMenuBarExclusions && WindowClassifier.hasMenuBarStatusItem(for: app.processIdentifier) {
@@ -166,6 +185,12 @@ struct ClassifiedWindow {
     let isOnActiveScreenSpace: Bool
 }
 
+/// Tri-state query result so transient AX errors fail closed rather than looking like "zero windows".
+enum WindowQueryResult<T> {
+    case ok(T)
+    case unavailable
+}
+
 /// Centralized window classifier shared across DockMonitor, WindowMinimizer, and AutoQuitter.
 enum WindowClassifier {
     private static let ignoredSubroles: Set<String> = [
@@ -177,14 +202,28 @@ enum WindowClassifier {
         "AXUnknown"
     ]
 
-    /// Inspects and classifies top-level user windows for the given PID.
+    /// Inspects and classifies top-level user windows for the given PID (returns `[]` if AX is unavailable).
     static func classifyWindows(for pid: pid_t) -> [ClassifiedWindow] {
+        switch classifyWindowsStrict(for: pid) {
+        case .ok(let windows): return windows
+        case .unavailable: return []
+        }
+    }
+
+    /// Strict variant that distinguishes "zero windows" (`.ok([])`) from transient AX errors (`.unavailable`).
+    static func classifyWindowsStrict(for pid: pid_t) -> WindowQueryResult<[ClassifiedWindow]> {
         let axApp = AXUIElementCreateApplication(pid)
         AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
 
-        guard let windows = AXHelper.copyValue(axApp, kAXWindowsAttribute as String) as? [AXUIElement],
-              !windows.isEmpty else {
-            return []
+        let (status, rawValue) = AXHelper.copyValueWithStatus(axApp, kAXWindowsAttribute as String)
+        if status == .noValue || status == .attributeUnsupported {
+            return .ok([])
+        }
+        guard status == .success else {
+            return .unavailable
+        }
+        guard let windows = rawValue as? [AXUIElement], !windows.isEmpty else {
+            return .ok([])
         }
 
         let (onScreenWindowIDs, onScreenFrames) = activeOnScreenWindowInfo(for: pid)
@@ -294,34 +333,81 @@ enum WindowClassifier {
             ))
         }
 
-        return result
+        return .ok(result)
     }
 
     /// Checks whether the application currently presents a modal sheet or save prompt dialog.
+    /// Fails closed (returns `true`) if Accessibility IPC times out or exceeds the wall-clock budget.
     static func hasOpenModalOrSheet(for pid: pid_t) -> Bool {
-        let axApp = AXUIElementCreateApplication(pid)
-        AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
+        switch hasOpenModalOrSheetStrict(for: pid) {
+        case .ok(let hasModal): return hasModal
+        case .unavailable: return true
+        }
+    }
 
-        guard let windows = AXHelper.copyValue(axApp, kAXWindowsAttribute as String) as? [AXUIElement] else {
-            return false
+    /// Bounded tri-state sheet/modal check with per-child timeout and 150ms wall-clock budget.
+    static func hasOpenModalOrSheetStrict(for pid: pid_t) -> WindowQueryResult<Bool> {
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ 150_000_000 // 150ms budget
+        let axApp = AXUIElementCreateApplication(pid)
+        AXHelper.setTimeout(axApp, AXHelper.tapTimeout)
+
+        let (status, rawValue) = AXHelper.copyValueWithStatus(axApp, kAXWindowsAttribute as String)
+        if status == .noValue || status == .attributeUnsupported {
+            return .ok(false)
+        }
+        guard status == .success else {
+            return .unavailable
+        }
+        guard let windows = rawValue as? [AXUIElement] else {
+            return .ok(false)
         }
 
-        for win in windows {
-            AXHelper.setTimeout(win, AXHelper.defaultTimeout)
+        for win in windows.prefix(16) {
+            if DispatchTime.now().uptimeNanoseconds > deadline {
+                return .unavailable
+            }
+            AXHelper.setTimeout(win, AXHelper.tapTimeout)
             let role = AXHelper.copyString(win, kAXRoleAttribute as String) ?? ""
             let subrole = AXHelper.copyString(win, kAXSubroleAttribute as String) ?? ""
             let isModal = AXHelper.copyBool(win, kAXModalAttribute as String) ?? false
             if role == (kAXSheetRole as String) || subrole == "AXSheet" || isModal {
-                return true
+                return .ok(true)
             }
             if let children = AXHelper.copyValue(win, kAXChildrenAttribute as String) as? [AXUIElement] {
-                for child in children {
+                for child in children.prefix(32) {
+                    if DispatchTime.now().uptimeNanoseconds > deadline {
+                        return .unavailable
+                    }
+                    AXHelper.setTimeout(child, AXHelper.tapTimeout)
                     let childRole = AXHelper.copyString(child, kAXRoleAttribute as String) ?? ""
                     let childSubrole = AXHelper.copyString(child, kAXSubroleAttribute as String) ?? ""
                     if childRole == (kAXSheetRole as String) || childSubrole == "AXSheet" {
-                        return true
+                        return .ok(true)
                     }
                 }
+            }
+        }
+        return .ok(false)
+    }
+
+    /// Returns true if WindowServer reports any visible layer-0 window owned by `pid`.
+    static func hasVisibleLayerZeroWindows(for pid: pid_t) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for info in list {
+            guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+                  ownerPID == pid,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  layer == 0,
+                  let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  rect.width >= 40, rect.height >= 40 else {
+                continue
+            }
+            let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
+            if alpha > 0.05 {
+                return true
             }
         }
         return false
@@ -334,10 +420,10 @@ enum WindowClassifier {
         var owningWindow: AXUIElement?
 
         for _ in 0..<4 {
-            guard let parent = AXHelper.copyValue(current, kAXParentAttribute as String) else {
+            guard let parent = AXHelper.copyValue(current, kAXParentAttribute as String),
+                  let parentElem = AXHelper.asElement(parent) else {
                 break
             }
-            let parentElem = parent as! AXUIElement
             AXHelper.setTimeout(parentElem, AXHelper.defaultTimeout)
             let role = AXHelper.copyString(parentElem, kAXRoleAttribute as String) ?? ""
             if role == (kAXWindowRole as String) {

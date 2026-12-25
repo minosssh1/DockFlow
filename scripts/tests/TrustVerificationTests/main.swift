@@ -16,27 +16,6 @@ func assertRejected(_ result: Result<Void, CodeSignatureVerifier.Failure>, _ lab
     }
 }
 
-func isNewerSemVer(_ newVersion: String, than currentVersion: String) -> Bool {
-    func split(_ raw: String) -> ([Int], String?) {
-        let parts = raw.split(separator: "-", maxSplits: 1)
-        let nums = parts[0].split(separator: ".").compactMap { Int($0) }
-        return (nums, parts.count > 1 ? String(parts[1]) : nil)
-    }
-    let (nNums, nPre) = split(newVersion)
-    let (cNums, cPre) = split(currentVersion)
-    for i in 0..<max(nNums.count, cNums.count) {
-        let n = i < nNums.count ? nNums[i] : 0
-        let c = i < cNums.count ? cNums[i] : 0
-        if n != c { return n > c }
-    }
-    switch (cPre, nPre) {
-    case (.some, .none): return true
-    case (.none, .some): return false
-    case (.some(let a), .some(let b)): return b.compare(a, options: .numeric) == .orderedDescending
-    case (.none, .none): return false
-    }
-}
-
 let env = ProcessInfo.processInfo.environment
 func requireEnv(_ key: String) -> URL {
     guard let path = env[key], !path.isEmpty else {
@@ -46,11 +25,12 @@ func requireEnv(_ key: String) -> URL {
     return URL(fileURLWithPath: path)
 }
 
-// 1. Genuine app signed with pinned release identity + Hardened Runtime + SHA-256 leaf pin
+// 1. Genuine app signed with pinned release identity + Hardened Runtime + SHA-256 leaf pin + signed Info.plist
 let genuineURL = requireEnv("GENUINE_APP")
-switch CodeSignatureVerifier.verify(appAt: genuineURL) {
-case .success:
-    print("✅ [Genuine] signed app accepted (SHA-1 + SHA-256 + Hardened Runtime)")
+switch CodeSignatureVerifier.verifyAndExtractSignedInfo(appAt: genuineURL) {
+case .success(let signedPlist):
+    assertTrue((signedPlist["CFBundleIdentifier"] as? String) == CodeSignatureVerifier.bundleIdentifier, "signed CFBundleIdentifier mismatch")
+    print("✅ [Genuine] signed app accepted (SHA-1 + SHA-256 + Hardened Runtime + signed Info.plist)")
 case .failure(let err):
     assertTrue(false, "genuine app should pass, got \(err)")
 }
@@ -131,13 +111,26 @@ if let noRtPath = env["NO_RUNTIME_APP"], !noRtPath.isEmpty {
     print("✅ non-runtime signed app rejected (.hardenedRuntimeMissing)")
 }
 
-// 14. UpdateURLValidator matrix (Attack 10)
+// 13b. Unsafe entitlement check (valid cert + runtime signed WITH allow-dyld-environment-variables must fail .unsafeEntitlements)
+if let entPath = env["UNSAFE_ENTITLEMENT_APP"], !entPath.isEmpty {
+    let res = CodeSignatureVerifier.verify(appAt: URL(fileURLWithPath: entPath))
+    var isUnsafeEnt = false
+    if case .failure(.unsafeEntitlements) = res { isUnsafeEnt = true }
+    assertTrue(isUnsafeEnt, "expected .unsafeEntitlements for app with forbidden entitlement, got \(res)")
+    print("✅ unsafe entitlement signed app rejected (.unsafeEntitlements)")
+}
+
+// 14. UpdateURLValidator matrix (Attack 10 + traversal/authority/CDN/cross-repo hardening)
 let badReleaseURLs = [
     "file:///System/Applications/Calculator.app",
     "smb://evil.example/share",
     "http://github.com/minosssh1/DockFlow/releases/tag/2.5.1",
     "https://evil.example/minosssh1/DockFlow/releases/tag/2.5.1",
-    "https://github.com/other/repo/releases/tag/2.5.1"
+    "https://github.com/other/repo/releases/tag/2.5.1",
+    "https://github.com/minosssh1/DockFlow/../other/repo",
+    "https://github.com/minosssh1/DockFlow/%2e%2e/other/repo",
+    "https://user:pass@github.com/minosssh1/DockFlow/releases/tag/2.5.1",
+    "https://github.com:8443/minosssh1/DockFlow/releases/tag/2.5.1"
 ]
 for raw in badReleaseURLs {
     let u = URL(string: raw)!
@@ -149,23 +142,40 @@ let badDownloadURLs = [
     "file:///tmp/fake.dmg",
     "http://github.com/minosssh1/DockFlow/releases/download/2.5.1/DockFlow-Installer.dmg",
     "https://evil.example/DockFlow-Installer.dmg",
-    "https://github.com.evil.example/DockFlow-Installer.dmg"
+    "https://github.com.evil.example/DockFlow-Installer.dmg",
+    "https://github.com/attacker/evil/releases/download/1.0/DockFlow-Installer.dmg",
+    "https://github.com/minosssh1/DockFlow/releases/download/../../attacker/evil.dmg",
+    "https://github.com/minosssh1/DockFlow/releases/download/%2e%2e/evil.dmg",
+    "https://user:pass@github.com/minosssh1/DockFlow/releases/download/2.5.1/DockFlow-Installer.dmg",
+    "https://github.com:8443/minosssh1/DockFlow/releases/download/2.5.1/DockFlow-Installer.dmg",
+    "https://raw.githubusercontent.com/attacker/evil/main/DockFlow-Installer.dmg",
+    "https://gist.githubusercontent.com/attacker/1234/raw/DockFlow-Installer.dmg"
 ]
 for raw in badDownloadURLs {
     let u = URL(string: raw)!
     assertTrue(!UpdateURLValidator.isTrustedAssetDownloadURL(u), "download URL should be rejected: \(raw)")
+    assertTrue(!UpdateURLValidator.isTrustedRedirectURL(u), "redirect URL should be rejected: \(raw)")
 }
 assertTrue(UpdateURLValidator.isTrustedAssetDownloadURL(URL(string: "https://github.com/minosssh1/DockFlow/releases/download/2.5.1/DockFlow-Installer.dmg")!), "github download URL must pass")
 assertTrue(UpdateURLValidator.isTrustedAssetDownloadURL(URL(string: "https://objects.githubusercontent.com/abc/DockFlow.dmg")!), "objects.githubusercontent.com URL must pass")
 assertTrue(UpdateURLValidator.isTrustedRedirectURL(URL(string: "https://release-assets.githubusercontent.com/abc/DockFlow.dmg")!), "release-assets redirect must pass")
 assertTrue(!UpdateURLValidator.isTrustedRedirectURL(URL(string: "https://evil.example/DockFlow.dmg")!), "evil redirect must fail")
-print("✅ [Attack 10] UpdateURLValidator matrix passed (all bad schemes/hosts blocked)")
+print("✅ [Attack 10] UpdateURLValidator matrix passed (all bad schemes/hosts/traversal/authority/CDN blocked)")
 
-// 15. Downgrade check logic (Attack 11)
-assertTrue(!isNewerSemVer("2.4.0", than: "2.5.0"), "2.4.0 must NOT be newer than 2.5.0")
-assertTrue(!isNewerSemVer("2.5.0", than: "2.5.0"), "2.5.0 must NOT be newer than 2.5.0")
-assertTrue(isNewerSemVer("2.5.1", than: "2.5.0"), "2.5.1 MUST be newer than 2.5.0")
-print("✅ [Attack 11] downgrade SemVer guard matrix passed")
+// 15. Strict shared SemVer 2.0.0 downgrade check logic (Attack 11)
+assertTrue(!SemVer.isNewer("2.4.0", than: "2.5.0"), "2.4.0 must NOT be newer than 2.5.0")
+assertTrue(!SemVer.isNewer("2.5.0", than: "2.5.0"), "2.5.0 must NOT be newer than 2.5.0")
+assertTrue(SemVer.isNewer("2.5.1", than: "2.5.0"), "2.5.1 MUST be newer than 2.5.0")
+assertTrue(SemVer.isNewer("v3.5.3", than: "3.5.2"), "v3.5.3 MUST be newer than 3.5.2")
+assertTrue(SemVer.isNewer("3.5.2", than: "3.5.2-beta.1"), "stable MUST be newer than prerelease")
+assertTrue(!SemVer.isNewer("3.5.2-beta.1", than: "3.5.2"), "prerelease must NOT be newer than stable")
+assertTrue(SemVer.isNewer("3.5.2-beta.10", than: "3.5.2-beta.2"), "beta.10 MUST be newer than beta.2")
+assertTrue(!SemVer.isNewer("3.5.2+build.9", than: "3.5.2+build.1"), "build metadata must NOT affect precedence")
+for malformed in ["", "v", "-", "a.b.c", "1.-2.0", "01.2.3", "1.2.", "1.2.3-", "1.2.3+"] {
+    assertTrue(!SemVer.isNewer(malformed, than: "1.0.0"), "malformed version must fail closed: '\(malformed)'")
+    assertTrue(!SemVer.isNewer("9.9.9", than: malformed), "malformed current version must fail closed: '\(malformed)'")
+}
+print("✅ [Attack 11] strict SemVer 2.0.0 downgrade guard matrix passed")
 
 // 16. AccessibilityHealth + prior-install detection (Attack 12)
 assertTrue(!AccessibilityHealth.detectPriorInstall(hasLegacyMigrationFlag: false, hasLastUpdateCheck: false, hasSavedExclusions: false), "clean install -> false")

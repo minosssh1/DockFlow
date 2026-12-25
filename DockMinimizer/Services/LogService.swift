@@ -63,15 +63,98 @@ final class LogService: ObservableObject {
         }
     }
 
+    private static func sanitize(_ text: String) -> String {
+        let home = NSHomeDirectory()
+        let redacted = home.isEmpty ? text : text.replacingOccurrences(of: home, with: "~")
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(redacted.unicodeScalars.count)
+        for s in redacted.unicodeScalars {
+            let v = s.value
+            // Replace CR, LF, TAB, ESC, and C0/C1 control characters with spaces to prevent log/ANSI injection.
+            if v < 0x20 || v == 0x7F || (v >= 0x80 && v <= 0x9F) {
+                scalars.append(" ")
+            } else {
+                scalars.append(s)
+            }
+        }
+        return String(scalars)
+    }
+
+    private static func ensureSecureLogDir(_ dir: URL) -> Bool {
+        var st = stat()
+        if lstat(dir.path, &st) == 0 {
+            guard (st.st_mode & S_IFMT) == S_IFDIR else { return false }
+            _ = chmod(dir.path, 0o700)
+            return true
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            guard lstat(dir.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private static func ensureLogDirAndRotateIfNeeded(dir: URL, fileURL: URL, maxSize: UInt64) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let attrs = try? fm.attributesOfItem(atPath: fileURL.path),
-           let size = attrs[.size] as? UInt64,
-           size > maxSize {
-            let backupURL = dir.appendingPathComponent("app.log.1")
-            try? fm.removeItem(at: backupURL)
-            try? fm.moveItem(at: fileURL, to: backupURL)
+        guard ensureSecureLogDir(dir) else { return }
+
+        var st = stat()
+        guard lstat(fileURL.path, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              UInt64(st.st_size) > maxSize else {
+            return
+        }
+
+        let backupURL = dir.appendingPathComponent("app.log.1")
+        var backupSt = stat()
+        if lstat(backupURL.path, &backupSt) == 0 {
+            guard (backupSt.st_mode & S_IFMT) == S_IFREG else { return }
+            _ = unlink(backupURL.path)
+        }
+        _ = rename(fileURL.path, backupURL.path)
+    }
+
+    private static func appendSecurely(data: Data, to fileURL: URL, dir: URL, maxSize: UInt64) {
+        guard ensureSecureLogDir(dir) else { return }
+
+        var fd = open(fileURL.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return }
+
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            close(fd)
+            return
+        }
+        _ = fchmod(fd, 0o600)
+
+        if UInt64(st.st_size) > maxSize {
+            close(fd)
+            ensureLogDirAndRotateIfNeeded(dir: dir, fileURL: fileURL, maxSize: maxSize)
+            fd = open(fileURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { return }
+        }
+        defer { close(fd) }
+
+        data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var written = 0
+            while written < data.count {
+                let n = write(fd, base.advanced(by: written), data.count - written)
+                if n > 0 {
+                    written += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
+            }
         }
     }
 
@@ -81,23 +164,15 @@ final class LogService: ObservableObject {
         guard isEnabled else { return }
 
         let now = Date()
+        let safeCategory = Self.sanitize(category)
+        let safeMessage = Self.sanitize(message)
         ioQueue.async { [weak self] in
             guard let self else { return }
-            Self.ensureLogDirAndRotateIfNeeded(dir: self.logDirectory, fileURL: self.logFileURL, maxSize: self.maxLogFileSize)
             let timestamp = self.dateFormatter.string(from: now)
-            let logLine = "[\(timestamp)] [\(level.rawValue)] [\(category)] \(message)\n"
+            let logLine = "[\(timestamp)] [\(level.rawValue)] [\(safeCategory)] \(safeMessage)\n"
             guard let data = logLine.data(using: .utf8) else { return }
 
-            let fm = FileManager.default
-            if fm.fileExists(atPath: self.logFileURL.path) {
-                if let handle = try? FileHandle(forWritingTo: self.logFileURL) {
-                    defer { try? handle.close() }
-                    _ = try? handle.seekToEnd()
-                    try? handle.write(contentsOf: data)
-                }
-            } else {
-                try? data.write(to: self.logFileURL, options: .atomic)
-            }
+            Self.appendSecurely(data: data, to: self.logFileURL, dir: self.logDirectory, maxSize: self.maxLogFileSize)
 
             #if DEBUG
             print(logLine, terminator: "")
@@ -108,7 +183,7 @@ final class LogService: ObservableObject {
     /// Opens the DockFlow log folder in Finder.
     func openLogFolder() {
         ioQueue.sync {
-            try? FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
+            _ = Self.ensureSecureLogDir(logDirectory)
         }
         NSWorkspace.shared.open(logDirectory)
     }

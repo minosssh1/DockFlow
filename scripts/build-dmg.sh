@@ -9,7 +9,7 @@ chmod 700 "$WORK_DIR"
 RW_DMG="$WORK_DIR/DockFlow-rw.dmg"
 OUT_DIR="${2:-${HOME}/Desktop}"
 mkdir -p "$OUT_DIR"
-MOUNT_DIR="/Volumes/$VOL_NAME"
+MOUNT_DIR="$WORK_DIR/mnt"
 BUNDLE_STAGE="$WORK_DIR/DockFlow-build.app"
 BUNDLE_ID="com.dockflow.app"
 
@@ -94,10 +94,14 @@ if [ -z "$APP_SRC" ]; then
     cp "$PROJECT_DIR/DockMinimizer/Info.plist" "$BUNDLE_STAGE/Contents/Info.plist"
     cp -R "$PROJECT_DIR/DockMinimizer/Resources/"* "$BUNDLE_STAGE/Contents/Resources/"
     APP_SRC="$BUNDLE_STAGE"
+else
+    echo "0. Copying external app bundle ($APP_SRC) into private staging directory..."
+    rm -rf "$BUNDLE_STAGE"
+    /usr/bin/ditto "$APP_SRC" "$BUNDLE_STAGE"
+    APP_SRC="$BUNDLE_STAGE"
 fi
 
-# Clean up any previous mounts or files
-hdiutil detach "$MOUNT_DIR" 2>/dev/null || true
+# Clean up any previous artifacts
 rm -f "$RW_DMG" "$FINAL_DMG" "$FINAL_SHA"
 
 echo "1. Signing app bundle ($APP_SRC)..."
@@ -107,23 +111,38 @@ if [ -f "$KC" ]; then
         echo "❌ ERROR: Signing directory $SIGN_DIR is missing certificate or keychain password." >&2
         exit 1
     fi
+    # Enforce strict private POSIX permissions on signing directory, keychain, and password file.
+    SIGN_DIR_PERM="$(/usr/bin/stat -f '%Lp' "$SIGN_DIR")"
+    KC_PERM="$(/usr/bin/stat -f '%Lp' "$KC")"
+    PW_PERM="$(/usr/bin/stat -f '%Lp' "$KEYCHAIN_PW_FILE")"
+    if [ "$SIGN_DIR_PERM" != "700" ] || [ "$KC_PERM" != "600" ] || [ "$PW_PERM" != "600" ]; then
+        echo "❌ ERROR: Insecure permissions on signing material (dir=$SIGN_DIR_PERM, kc=$KC_PERM, pw=$PW_PERM; expected 700/600/600)." >&2
+        exit 1
+    fi
     REPO_CERT="$PROJECT_DIR/scripts/certs/dockflow-release-2026.crt"
     if [ ! -f "$REPO_CERT" ] || ! cmp -s "$CERT_FILE" "$REPO_CERT"; then
         echo "❌ ERROR: $CERT_FILE does not match committed $REPO_CERT." >&2
         exit 1
     fi
     LEAF_SHA1=$(/usr/bin/openssl x509 -in "$CERT_FILE" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
-    if [[ ! "$LEAF_SHA1" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "❌ ERROR: Invalid certificate SHA-1 fingerprint: $LEAF_SHA1" >&2
+    LEAF_SHA256=$(/usr/bin/openssl x509 -in "$CERT_FILE" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+    if [[ ! "$LEAF_SHA1" =~ ^[0-9a-f]{40}$ ]] || [[ ! "$LEAF_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "❌ ERROR: Invalid certificate fingerprint (sha1=$LEAF_SHA1, sha256=$LEAF_SHA256)" >&2
         exit 1
     fi
     LEAF_SHA1_UPPER=$(echo "$LEAF_SHA1" | tr 'a-f' 'A-F')
 
-    # Strictly match exactly ONE uncommented declaration in TrustVerification.swift
-    ACTIVE_PINS=$(/usr/bin/sed -nE 's/^[[:space:]]*static[[:space:]]+let[[:space:]]+trustedLeafCertificateSHA1[[:space:]]*=[[:space:]]*"([0-9a-fA-F]{40})".*/\1/p' "$PROJECT_DIR/DockMinimizer/Services/TrustVerification.swift" | tr 'A-F' 'a-f')
-    PIN_COUNT=$(printf '%s\n' "$ACTIVE_PINS" | grep -cE '^[0-9a-f]{40}$' || true)
-    if [ "$PIN_COUNT" -ne 1 ] || [ "$ACTIVE_PINS" != "$LEAF_SHA1" ]; then
-        echo "❌ ERROR: Expected exactly 1 active trustedLeafCertificateSHA1 matching $LEAF_SHA1 in TrustVerification.swift (found count=$PIN_COUNT)." >&2
+    # Strictly match exactly ONE uncommented declaration for BOTH SHA-1 and SHA-256 in TrustVerification.swift
+    ACTIVE_PINS_SHA1=$(/usr/bin/sed -nE 's/^[[:space:]]*static[[:space:]]+let[[:space:]]+trustedLeafCertificateSHA1[[:space:]]*=[[:space:]]*"([0-9a-fA-F]{40})".*/\1/p' "$PROJECT_DIR/DockMinimizer/Services/TrustVerification.swift" | tr 'A-F' 'a-f')
+    PIN_COUNT_SHA1=$(printf '%s\n' "$ACTIVE_PINS_SHA1" | grep -cE '^[0-9a-f]{40}$' || true)
+    if [ "$PIN_COUNT_SHA1" -ne 1 ] || [ "$ACTIVE_PINS_SHA1" != "$LEAF_SHA1" ]; then
+        echo "❌ ERROR: Expected exactly 1 active trustedLeafCertificateSHA1 matching $LEAF_SHA1 in TrustVerification.swift (found count=$PIN_COUNT_SHA1)." >&2
+        exit 1
+    fi
+    ACTIVE_PINS_SHA256=$(/usr/bin/sed -nE 's/^[[:space:]]*static[[:space:]]+let[[:space:]]+trustedLeafCertificateSHA256[[:space:]]*=[[:space:]]*"([0-9a-fA-F]{64})".*/\1/p' "$PROJECT_DIR/DockMinimizer/Services/TrustVerification.swift" | tr 'A-F' 'a-f')
+    PIN_COUNT_SHA256=$(printf '%s\n' "$ACTIVE_PINS_SHA256" | grep -cE '^[0-9a-f]{64}$' || true)
+    if [ "$PIN_COUNT_SHA256" -ne 1 ] || [ "$ACTIVE_PINS_SHA256" != "$LEAF_SHA256" ]; then
+        echo "❌ ERROR: Expected exactly 1 active trustedLeafCertificateSHA256 matching $LEAF_SHA256 in TrustVerification.swift (found count=$PIN_COUNT_SHA256)." >&2
         exit 1
     fi
     RELEASE_REQ="identifier \"$BUNDLE_ID\" and certificate leaf = H\"$LEAF_SHA1\""
@@ -131,11 +150,23 @@ if [ -f "$KC" ]; then
     # Copy keychain into private 0700 WORK_DIR so the original stays locked and avoids stale securityd path cache
     cp "$KC" "$WORK_KC"
     chmod 600 "$WORK_KC"
-    # Unlock via stdin so the keychain password is never passed on argv
-    printf 'unlock-keychain -p "%s" "%s"\n' "$(cat "$KEYCHAIN_PW_FILE")" "$WORK_KC" | security -i >/dev/null
+    # Unlock via stdin with proper backslash/quote escaping (never passed on argv or shell-interpolated).
+    /usr/bin/python3 - "$KEYCHAIN_PW_FILE" "$WORK_KC" << 'PYEOF'
+import subprocess, sys
+pw_path, kc_path = sys.argv[1], sys.argv[2]
+with open(pw_path, "r", encoding="utf-8") as f:
+    pw = f.read().rstrip("\r\n")
+def esc(s):
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+cmd = f'unlock-keychain -p "{esc(pw)}" "{esc(kc_path)}"\n'
+res = subprocess.run(["/usr/bin/security", "-i"], input=cmd, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+if res.returncode != 0:
+    sys.stderr.write(res.stderr)
+    sys.exit(res.returncode)
+PYEOF
     UNLOCKED_KC=1
 
-    if ! codesign --force --deep -o runtime --keychain "$WORK_KC" -s "$LEAF_SHA1_UPPER" -r="designated => $RELEASE_REQ" "$APP_SRC"; then
+    if ! codesign --force -o runtime --keychain "$WORK_KC" -s "$LEAF_SHA1_UPPER" -r="designated => $RELEASE_REQ" "$APP_SRC"; then
         echo "Retrying codesign after temporarily adding $WORK_KC to user keychain search list..."
         OLD_KEYCHAINS=()
         while IFS= read -r line; do
@@ -146,7 +177,7 @@ if [ -f "$KC" ]; then
         done < <(security list-keychains -d user)
         DID_MODIFY_KEYCHAINS=1
         security list-keychains -d user -s "$WORK_KC" ${OLD_KEYCHAINS[@]+"${OLD_KEYCHAINS[@]}"}
-        codesign --force --deep -o runtime --keychain "$WORK_KC" -s "$LEAF_SHA1_UPPER" -r="designated => $RELEASE_REQ" "$APP_SRC"
+        codesign --force -o runtime --keychain "$WORK_KC" -s "$LEAF_SHA1_UPPER" -r="designated => $RELEASE_REQ" "$APP_SRC"
     fi
     codesign --verify --deep --strict --all-architectures -R="$RELEASE_REQ" "$APP_SRC"
     SIGN_VERBOSE="$(codesign -dvvv "$APP_SRC" 2>&1)"
@@ -156,7 +187,7 @@ if [ -f "$KC" ]; then
     fi
 elif [ "${ALLOW_ADHOC:-0}" = "1" ]; then
     echo "⚠️  WARNING: Signing with ad-hoc identity (ALLOW_ADHOC=1) -> $FINAL_DMG. Builds signed this way will be REJECTED by OTA certificate pinning!" >&2
-    codesign --force --deep -s - -r="designated => identifier \"$BUNDLE_ID\"" "$APP_SRC"
+    codesign --force -o runtime -s - -r="designated => identifier \"$BUNDLE_ID\"" "$APP_SRC"
     codesign --verify --deep --strict "$APP_SRC"
 else
     echo "❌ ERROR: Signing keychain not found at $KC; see ~/.dockflow-signing/README.txt (or set ALLOW_ADHOC=1 for local dev builds)." >&2
@@ -168,7 +199,8 @@ echo "2. Creating read-write DMG image..."
 hdiutil create -size 40m -volname "$VOL_NAME" -fs HFS+ -ov "$RW_DMG" >/dev/null
 
 echo "3. Mounting image..."
-hdiutil attach "$RW_DMG" -readwrite -nobrowse >/dev/null
+mkdir -p -m 700 "$MOUNT_DIR"
+hdiutil attach "$RW_DMG" -readwrite -nobrowse -mountpoint "$MOUNT_DIR" >/dev/null
 sleep 1
 
 echo "4. Copying app and assets..."

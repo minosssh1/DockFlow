@@ -32,16 +32,24 @@ private func globalEventCallback(
 final class DockMonitor: ObservableObject {
     static let shared = DockMonitor()
 
+    private enum NewWindowMenuOutcome {
+        case pressed
+        case foundButDisabled
+        case notFound
+    }
+
     private enum PendingLeftGesture {
         case dockFrontmost(tile: DockTileInfo, app: NSRunningApplication, downLocation: CGPoint, downTimeNs: UInt64)
         case dockAllMinimizedMulti(tile: DockTileInfo, app: NSRunningApplication, downLocation: CGPoint, downTimeNs: UInt64)
         case browserCloseButton(pid: pid_t, app: NSRunningApplication, targetWindow: AXUIElement, knownWindowIDs: Set<CGWindowID>, downLocation: CGPoint, downTimeNs: UInt64)
+        case regularCloseButton(pid: pid_t, app: NSRunningApplication, targetWindow: AXUIElement, downLocation: CGPoint, downTimeNs: UInt64)
 
         var downLocation: CGPoint {
             switch self {
             case .dockFrontmost(_, _, let loc, _),
                  .dockAllMinimizedMulti(_, _, let loc, _),
-                 .browserCloseButton(_, _, _, _, let loc, _):
+                 .browserCloseButton(_, _, _, _, let loc, _),
+                 .regularCloseButton(_, _, _, let loc, _):
                 return loc
             }
         }
@@ -49,12 +57,13 @@ final class DockMonitor: ObservableObject {
         var isDockGesture: Bool {
             switch self {
             case .dockFrontmost, .dockAllMinimizedMulti: return true
-            case .browserCloseButton: return false
+            case .browserCloseButton, .regularCloseButton: return false
             }
         }
     }
 
     private struct TapState {
+        var tapGeneration: UInt64 = 0
         var eventTap: CFMachPort?
         var runLoopSource: CFRunLoopSource?
         var tapRunLoop: CFRunLoop?
@@ -265,6 +274,7 @@ final class DockMonitor: ObservableObject {
 
     private func stopEventTap() {
         let previous = tapLock.withLock { state -> (CFMachPort?, CFRunLoopSource?, CFRunLoop?) in
+            state.tapGeneration &+= 1
             let out = (state.eventTap, state.runLoopSource, state.tapRunLoop)
             state.eventTap = nil
             state.runLoopSource = nil
@@ -276,6 +286,7 @@ final class DockMonitor: ObservableObject {
 
         if let tap = previous.0 {
             CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
         }
         if let rl = previous.2, let src = previous.1 {
             CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) {
@@ -294,25 +305,26 @@ final class DockMonitor: ObservableObject {
     private func tryStartEventTap() {
         guard AXIsProcessTrusted() else { return }
 
-        let shouldStart = tapLock.withLock { state -> Bool in
+        let startGen = tapLock.withLock { state -> UInt64? in
             if let tap = state.eventTap {
                 if !state.isPaused && !CGEvent.tapIsEnabled(tap: tap) {
                     CGEvent.tapEnable(tap: tap, enable: true)
                 }
-                return false
+                return nil
             }
             if state.isStartingTap {
-                return false
+                return nil
             }
             state.isStartingTap = true
-            return true
+            state.tapGeneration &+= 1
+            return state.tapGeneration
         }
-        guard shouldStart else { return }
+        guard let expectedGeneration = startGen else { return }
 
-        startEventTapThread()
+        startEventTapThread(expectedGeneration: expectedGeneration)
     }
 
-    private func startEventTapThread() {
+    private func startEventTapThread(expectedGeneration: UInt64) {
         let thread = Thread { [weak self] in
             guard let self else { return }
 
@@ -332,7 +344,11 @@ final class DockMonitor: ObservableObject {
                 callback: globalEventCallback,
                 userInfo: selfPointer
             ) else {
-                self.tapLock.withLock { $0.isStartingTap = false }
+                self.tapLock.withLock { state in
+                    if state.tapGeneration == expectedGeneration {
+                        state.isStartingTap = false
+                    }
+                }
                 LogService.shared.log(level: .error, category: "DockMonitor", message: "Failed to create CGEventTap")
                 DispatchQueue.main.async { [weak self] in
                     self?.isFullyFunctional = false
@@ -344,11 +360,20 @@ final class DockMonitor: ObservableObject {
             let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
             let rl = CFRunLoopGetCurrent()
 
-            self.tapLock.withLock { state in
+            let published = self.tapLock.withLock { state -> Bool in
+                guard state.tapGeneration == expectedGeneration else {
+                    return false
+                }
                 state.eventTap = tap
                 state.runLoopSource = source
                 state.tapRunLoop = rl
                 state.isStartingTap = false
+                return true
+            }
+            guard published else {
+                CGEvent.tapEnable(tap: tap, enable: false)
+                CFMachPortInvalidate(tap)
+                return
             }
 
             if let source {
@@ -507,18 +532,7 @@ final class DockMonitor: ObservableObject {
 
         case .browserCloseButton(let pid, let app, let targetWindow, let knownWindowIDs, let downLoc, _):
             // Cancel if the user dragged the pointer off the close button before releasing.
-            var hitElem: AXUIElement?
-            let hitStatus = AXUIElementCopyElementAtPosition(systemWideElement, Float(location.x), Float(location.y), &hitElem)
-            if hitStatus == .success, let element = hitElem {
-                AXHelper.setTimeout(element, AXHelper.defaultTimeout)
-                var hitPID: pid_t = 0
-                guard AXHelper.copyString(element, kAXSubroleAttribute as String) == (kAXCloseButtonSubrole as String),
-                      AXUIElementGetPid(element, &hitPID) == .success,
-                      hitPID == pid else {
-                    return false
-                }
-            } else if hypot(location.x - downLoc.x, location.y - downLoc.y) > 8.0 {
-                // AX lookup failed and pointer moved -> treat as drag-off cancel.
+            guard isStillOnCloseButton(pid: pid, at: location, downLocation: downLoc) else {
                 return false
             }
             guard !WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: targetWindow),
@@ -533,17 +547,42 @@ final class DockMonitor: ObservableObject {
                 app.terminate()
             }
             return true
+
+        case .regularCloseButton(let pid, let app, _, let downLoc, _):
+            // Defer AutoQuitter arming to mouseUp so drag-off cancels natively.
+            if isStillOnCloseButton(pid: pid, at: location, downLocation: downLoc) {
+                let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")
+                LogService.shared.log(category: "CloseButton", message: "Arming AutoQuitter for \(appName) (PID: \(pid)) on mouseUp")
+                AutoQuitter.shared.armForClose(app: app)
+            }
+            return false
         }
     }
 
-    // MARK: - App Identity Matching (Strict URL / BundleID)
+    private func isStillOnCloseButton(pid: pid_t, at location: CGPoint, downLocation: CGPoint) -> Bool {
+        var hitElem: AXUIElement?
+        let hitStatus = AXUIElementCopyElementAtPosition(systemWideElement, Float(location.x), Float(location.y), &hitElem)
+        if hitStatus == .success, let element = hitElem {
+            AXHelper.setTimeout(element, AXHelper.defaultTimeout)
+            var hitPID: pid_t = 0
+            guard AXHelper.copyString(element, kAXSubroleAttribute as String) == (kAXCloseButtonSubrole as String),
+                  AXUIElementGetPid(element, &hitPID) == .success,
+                  hitPID == pid else {
+                return false
+            }
+            return true
+        }
+        return hypot(location.x - downLocation.x, location.y - downLocation.y) <= 8.0
+    }
+
+    // MARK: - App Identity Matching (Strict URL-first / BundleID fallback)
 
     private func doesDockItem(_ item: DockTileInfo, match app: NSRunningApplication) -> Bool {
+        if let itemURL = item.url, let appURL = app.bundleURL {
+            return itemURL.resolvingSymlinksInPath() == appURL.resolvingSymlinksInPath()
+        }
         if let itemBID = item.bundleIdentifier, let appBID = app.bundleIdentifier {
             return itemBID == appBID
-        }
-        if let itemURL = item.url, let appURL = app.bundleURL {
-            return itemURL.standardizedFileURL == appURL.standardizedFileURL
         }
         guard !item.title.isEmpty, let appName = app.localizedName, !appName.isEmpty else {
             return false
@@ -554,15 +593,16 @@ final class DockMonitor: ObservableObject {
     private func findRunningApp(for dockItem: DockTileInfo) -> NSRunningApplication? {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
 
+        // Prefer resolved bundleURL over bundleIdentifier to prevent bundle-ID spoofing.
+        if let itemURL = dockItem.url {
+            let resolvedURL = itemURL.resolvingSymlinksInPath()
+            if let match = running.first(where: { $0.bundleURL?.resolvingSymlinksInPath() == resolvedURL }) {
+                return match
+            }
+        }
         if let bid = dockItem.bundleIdentifier,
            let match = running.first(where: { $0.bundleIdentifier == bid }) {
             return match
-        }
-        if let itemURL = dockItem.url {
-            let stdURL = itemURL.standardizedFileURL
-            if let match = running.first(where: { $0.bundleURL?.standardizedFileURL == stdURL }) {
-                return match
-            }
         }
         guard !dockItem.title.isEmpty else { return nil }
         return running.first { app in
@@ -633,7 +673,13 @@ final class DockMonitor: ObservableObject {
             return
         }
 
-        let classified = WindowClassifier.classifyWindows(for: pid)
+        let classified: [ClassifiedWindow]
+        switch WindowClassifier.classifyWindowsStrict(for: pid) {
+        case .ok(let list):
+            classified = list
+        case .unavailable:
+            return
+        }
         guard !classified.isEmpty else {
             return
         }
@@ -648,8 +694,6 @@ final class DockMonitor: ObservableObject {
             LogService.shared.log(category: "CloseButton", message: "Skipping close-to-quit for PID \(pid): aux=\(hasAuxOrModal), pip=\(hasActivePiP), otherSpaces=\(hasOtherSpaces)")
             return
         }
-
-        let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")
 
         // Defer browser last-window quit to leftMouseUp so dragging off the red button cancels natively.
         if AppPolicy.isSessionPreservingBrowser(bundleIdentifier: app.bundleIdentifier),
@@ -669,10 +713,18 @@ final class DockMonitor: ObservableObject {
             return
         }
 
-        // For all non-browser apps (or browsers with 2+ windows), let macOS handle windowShouldClose
-        // and Save/Cancel sheets natively, then let AutoQuitter terminate once 0 windows remain.
-        LogService.shared.log(category: "CloseButton", message: "Arming AutoQuitter for \(appName) (PID: \(pid)), windows: \(classified.count)")
-        AutoQuitter.shared.armForClose(pid: pid)
+        // For all non-browser apps (or browsers with 2+ windows), defer AutoQuitter arming to leftMouseUp
+        // so dragging off the red close button cancels cleanly.
+        let targetPID = pid
+        tapLock.withLock {
+            $0.pendingLeftGesture = .regularCloseButton(
+                pid: targetPID,
+                app: app,
+                targetWindow: targetWindow,
+                downLocation: location,
+                downTimeNs: now
+            )
+        }
     }
 
     // MARK: - Middle-Click Handling
@@ -736,9 +788,13 @@ final class DockMonitor: ObservableObject {
 
     private func triggerNewWindow(for app: NSRunningApplication) {
         let pid = app.processIdentifier
-        if tryPressNewWindowMenuItem(pid: pid) {
+        switch tryPressNewWindowMenuItem(pid: pid) {
+        case .pressed, .foundButDisabled:
+            // Respect disabled ⌘N menu items without synthesizing a keystroke bypass.
             WindowMinimizer.activateAppReliably(app)
             return
+        case .notFound:
+            break
         }
 
         WindowMinimizer.activateAppReliably(app)
@@ -766,46 +822,51 @@ final class DockMonitor: ObservableObject {
         keyUp.postToPid(pid)
     }
 
-    private func tryPressNewWindowMenuItem(pid: pid_t) -> Bool {
+    private func tryPressNewWindowMenuItem(pid: pid_t) -> NewWindowMenuOutcome {
         let deadline = DispatchTime.now().uptimeNanoseconds &+ 250_000_000 // 250ms total budget
         let axApp = AXUIElementCreateApplication(pid)
         AXHelper.setTimeout(axApp, AXHelper.defaultTimeout)
         guard let menuBar = AXHelper.asElement(AXHelper.copyValue(axApp, kAXMenuBarAttribute as String)) else {
-            return false
+            return .notFound
         }
         AXHelper.setTimeout(menuBar, AXHelper.defaultTimeout)
         guard let menuBarItems = AXHelper.copyValue(menuBar, kAXChildrenAttribute as String) as? [AXUIElement] else {
-            return false
+            return .notFound
         }
 
+        var foundDisabled = false
         // Scan first 4 top-level menus (Apple, App, File, ...) for a direct ⌘N menu item
         for topItem in menuBarItems.prefix(4) {
-            if DispatchTime.now().uptimeNanoseconds > deadline { return false }
+            if DispatchTime.now().uptimeNanoseconds > deadline { return foundDisabled ? .foundButDisabled : .notFound }
             AXHelper.setTimeout(topItem, AXHelper.defaultTimeout)
             guard let menus = AXHelper.copyValue(topItem, kAXChildrenAttribute as String) as? [AXUIElement] else {
                 continue
             }
             for menu in menus {
-                if DispatchTime.now().uptimeNanoseconds > deadline { return false }
+                if DispatchTime.now().uptimeNanoseconds > deadline { return foundDisabled ? .foundButDisabled : .notFound }
                 AXHelper.setTimeout(menu, AXHelper.defaultTimeout)
                 guard let entries = AXHelper.copyValue(menu, kAXChildrenAttribute as String) as? [AXUIElement] else {
                     continue
                 }
                 for entry in entries {
-                    if DispatchTime.now().uptimeNanoseconds > deadline { return false }
+                    if DispatchTime.now().uptimeNanoseconds > deadline { return foundDisabled ? .foundButDisabled : .notFound }
                     AXHelper.setTimeout(entry, AXHelper.defaultTimeout)
                     let cmdChar = AXHelper.copyString(entry, kAXMenuItemCmdCharAttribute as String)
                     let cmdMod = (AXHelper.copyValue(entry, kAXMenuItemCmdModifiersAttribute as String) as? NSNumber)?.intValue ?? 0
                     if cmdChar?.uppercased() == "N" && cmdMod == 0 {
                         let enabled = AXHelper.copyBool(entry, kAXEnabledAttribute as String) ?? true
-                        if enabled && AXUIElementPerformAction(entry, kAXPressAction as CFString) == .success {
-                            return true
+                        if enabled {
+                            if AXUIElementPerformAction(entry, kAXPressAction as CFString) == .success {
+                                return .pressed
+                            }
+                        } else {
+                            foundDisabled = true
                         }
                     }
                 }
             }
         }
-        return false
+        return foundDisabled ? .foundButDisabled : .notFound
     }
 
     /// Resolves virtual keycode matching ASCII character `'n'` using the active ASCII-capable layout on the main thread.

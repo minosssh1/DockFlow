@@ -3,6 +3,8 @@ import os
 
 private struct ArmedAppState {
     var generation: UInt64
+    var app: NSRunningApplication
+    var launchDate: Date?
     var observer: AXObserver?
     var axApp: AXUIElement?
 }
@@ -68,20 +70,27 @@ final class AutoQuitter: NSObject {
 
     /// Arms target PID after a user close-button click so it terminates once its last window is gone.
     func armForClose(pid: pid_t) {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+        armForClose(app: app)
+    }
+
+    /// Arms target running application (retaining identity & launchDate to guard against PID reuse).
+    func armForClose(app: NSRunningApplication) {
+        let pid = app.processIdentifier
         guard !PauseManager.shared.isPausedNow,
               AXIsProcessTrusted(),
-              let app = NSRunningApplication(processIdentifier: pid),
               !app.isTerminated,
               app.activationPolicy == .regular,
               !AppPolicy.isQuitExcluded(app: app) else {
             return
         }
 
+        let launchDate = app.launchDate
         let (generation, oldObserver) = stateLock.withLock { dict -> (UInt64, AXObserver?) in
             nextGeneration &+= 1
             let gen = nextGeneration
             let existing = dict[pid]?.observer
-            dict[pid] = ArmedAppState(generation: gen, observer: nil, axApp: nil)
+            dict[pid] = ArmedAppState(generation: gen, app: app, launchDate: launchDate, observer: nil, axApp: nil)
             return (gen, existing)
         }
 
@@ -232,28 +241,47 @@ final class AutoQuitter: NSObject {
             return
         }
 
-        let stillArmed = stateLock.withLock { $0[pid]?.generation == expectedGeneration }
-        guard stillArmed else { return }
+        guard let armedEntry = stateLock.withLock({ dict -> ArmedAppState? in
+            guard let entry = dict[pid], entry.generation == expectedGeneration else { return nil }
+            return entry
+        }) else {
+            return
+        }
 
-        guard let app = NSRunningApplication(processIdentifier: pid),
-              !app.isTerminated,
+        let app = armedEntry.app
+        guard !app.isTerminated,
+              let currentApp = NSRunningApplication(processIdentifier: pid),
+              !currentApp.isTerminated,
+              currentApp.launchDate == armedEntry.launchDate,
               app.activationPolicy == .regular,
               !AppPolicy.isQuitExcluded(app: app) else {
             disarmClose(pid: pid, expectedGeneration: expectedGeneration)
             return
         }
 
-        // Wait if user currently has an open Save / confirmation sheet on this app
-        if WindowClassifier.hasOpenModalOrSheet(for: pid) {
+        // Fail closed if modal/sheet query is busy/unavailable or a Save/confirmation sheet is open.
+        switch WindowClassifier.hasOpenModalOrSheetStrict(for: pid) {
+        case .ok(true), .unavailable:
+            return
+        case .ok(false):
+            break
+        }
+
+        // Fail closed on transient AX IPC errors so busy apps are never mistakenly terminated.
+        let remainingWindows: [ClassifiedWindow]
+        switch WindowClassifier.classifyWindowsStrict(for: pid) {
+        case .ok(let list):
+            remainingWindows = list
+        case .unavailable:
             return
         }
 
-        let remainingWindows = WindowClassifier.classifyWindows(for: pid)
         let knownIDs = Set(remainingWindows.compactMap { $0.windowID })
 
         // Never kill apps with active PiP, auxiliary windows (e.g., Chromium/Zoom/Teams floating windows),
-        // or real windows living on another Mission Control / Fullscreen Space.
-        if WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: nil) ||
+        // visible layer-0 WindowServer windows, or real windows living on another Mission Control / Fullscreen Space.
+        if WindowClassifier.hasVisibleLayerZeroWindows(for: pid) ||
+           WindowClassifier.hasAuxiliaryOrModalWindows(for: pid, excluding: nil) ||
            WindowClassifier.hasActivePictureInPicture(for: app) ||
            WindowClassifier.hasWindowsOnOtherSpaces(for: pid, excludingWindowIDs: knownIDs) {
             disarmClose(pid: pid, expectedGeneration: expectedGeneration)

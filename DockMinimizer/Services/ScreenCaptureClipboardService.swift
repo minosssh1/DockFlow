@@ -1,14 +1,22 @@
 import Cocoa
 import CoreServices
+import ImageIO
 import UniformTypeIdentifiers
+import os
 
 /// Watches the macOS screenshot/screen-recording folder using kernel-level DispatchSource (0.0% idle CPU)
 /// and automatically copies newly captured screenshots and screen recordings to the system clipboard.
 final class ScreenCaptureClipboardService: ObservableObject {
     static let shared = ScreenCaptureClipboardService()
 
+    private static let maxImageBytes: Int64 = 32 * 1024 * 1024          // 32 MB safety cap
+    private static let maxVideoBytes: Int64 = 2 * 1024 * 1024 * 1024    // 2 GB safety cap
+
+    private let enabledLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+
     @Published var isEnabled: Bool {
         didSet {
+            enabledLock.withLock { $0 = isEnabled }
             UserDefaults.standard.set(isEnabled, forKey: "autoClipboardScreenshotsEnabled")
             if isEnabled {
                 start()
@@ -65,7 +73,9 @@ final class ScreenCaptureClipboardService: ObservableObject {
         if defaults.object(forKey: "autoClipboardScreenshotsEnabled") == nil {
             defaults.set(true, forKey: "autoClipboardScreenshotsEnabled")
         }
-        self.isEnabled = defaults.bool(forKey: "autoClipboardScreenshotsEnabled")
+        let initialEnabled = defaults.bool(forKey: "autoClipboardScreenshotsEnabled")
+        self.isEnabled = initialEnabled
+        self.enabledLock.withLock { $0 = initialEnabled }
 
         let wsCenter = NSWorkspace.shared.notificationCenter
         let screenshotBundleIDs: Set<String> = ["com.apple.screencaptureui", "com.apple.Screenshot"]
@@ -90,7 +100,7 @@ final class ScreenCaptureClipboardService: ObservableObject {
     }
 
     func start() {
-        guard isEnabled else { return }
+        guard enabledLock.withLock({ $0 }) else { return }
         queue.async { [weak self] in
             self?.setupWatcher()
         }
@@ -104,7 +114,7 @@ final class ScreenCaptureClipboardService: ObservableObject {
 
     func refreshWatchedDirectoryIfNeeded() {
         queue.async { [weak self] in
-            guard let self, self.isEnabled else { return }
+            guard let self, self.enabledLock.withLock({ $0 }) else { return }
             let targetDir = self.captureDirectoryURL().standardizedFileURL
             if self.source == nil || self.watchedDirectoryURL != targetDir {
                 self.setupWatcher()
@@ -147,7 +157,7 @@ final class ScreenCaptureClipboardService: ObservableObject {
             let flags = src?.data ?? []
             if flags.contains(.delete) || flags.contains(.rename) || flags.contains(.revoke) {
                 self.queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                    guard let self, self.isEnabled else { return }
+                    guard let self, self.enabledLock.withLock({ $0 }) else { return }
                     self.setupWatcher()
                 }
             } else {
@@ -172,7 +182,7 @@ final class ScreenCaptureClipboardService: ObservableObject {
     }
 
     private func handleDirectoryChange(in dirURL: URL) {
-        guard isEnabled else { return }
+        guard enabledLock.withLock({ $0 }) else { return }
         let currentFiles = Set((try? FileManager.default.contentsOfDirectory(atPath: dirURL.path)) ?? [])
         let added = currentFiles.subtracting(knownFiles)
         knownFiles = currentFiles
@@ -184,33 +194,28 @@ final class ScreenCaptureClipboardService: ObservableObject {
             let fileURL = dirURL.appendingPathComponent(name)
             let ext = fileURL.pathExtension.lowercased()
             guard imageExtensions.contains(ext) || videoExtensions.contains(ext) else { continue }
-            let matchedByPrefix = matchesKnownOrCustomPrefix(fileURL.lastPathComponent)
-            // Never permanently drop unknown prefixes on creation: defer xattr check until file stabilizes.
-            scheduleStableCopy(for: fileURL, requireCaptureXattrVerification: !matchedByPrefix)
+            // Always require screen-capture metadata verification (never trust filename prefix alone).
+            scheduleStableCopy(for: fileURL, requireCaptureXattrVerification: true)
         }
     }
 
-    private func customCapturePrefix() -> String? {
-        let raw = (CFPreferencesCopyAppValue("name" as CFString, "com.apple.screencapture" as CFString) as? String)
-            ?? UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "name")
-        guard let raw, !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        return raw
-    }
-
-    private func matchesKnownOrCustomPrefix(_ filename: String) -> Bool {
-        if let custom = customCapturePrefix(), filename.hasPrefix(custom) {
-            return true
+    private static func regularOwnedFileSize(atPath path: String) -> Int64? {
+        var st = stat()
+        guard lstat(path, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_uid == getuid() else {
+            return nil
         }
-        return capturePrefixes.contains(where: { filename.hasPrefix($0) })
+        return Int64(st.st_size)
     }
 
     static func hasScreenCaptureXattr(atPath path: String) -> Bool {
-        return getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, 0) >= 0
+        return getxattr(path, "com.apple.metadata:kMDItemIsScreenCapture", nil, 0, 0, XATTR_NOFOLLOW) >= 0
     }
 
     private func isVerifiedScreenCapture(_ url: URL) -> Bool {
-        if matchesKnownOrCustomPrefix(url.lastPathComponent) {
-            return true
+        guard Self.regularOwnedFileSize(atPath: url.path) != nil else {
+            return false
         }
         if Self.hasScreenCaptureXattr(atPath: url.path) {
             return true
@@ -228,28 +233,26 @@ final class ScreenCaptureClipboardService: ObservableObject {
         previousSize: Int64 = -1,
         stableCount: Int = 0,
         attempt: Int = 0,
-        requireCaptureXattrVerification: Bool = false
+        requireCaptureXattrVerification: Bool = true
     ) {
         let key = url.path
         pendingChecks[key]?.cancel()
 
         let isVideo = videoExtensions.contains(url.pathExtension.lowercased())
+        let maxBytes = isVideo ? Self.maxVideoBytes : Self.maxImageBytes
         let pollInterval: TimeInterval = isVideo ? 0.50 : 0.25
         let maxAttempts = isVideo ? 7200 : 40
 
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            guard self.isEnabled, !PauseManager.shared.isPausedNow else {
+            guard self.enabledLock.withLock({ $0 }), !PauseManager.shared.isPausedNow else {
                 self.pendingChecks.removeValue(forKey: key)
                 return
             }
-            guard FileManager.default.fileExists(atPath: key) else {
+            guard let size = Self.regularOwnedFileSize(atPath: key), size <= maxBytes else {
                 self.pendingChecks.removeValue(forKey: key)
                 return
             }
-
-            let attrs = try? FileManager.default.attributesOfItem(atPath: key)
-            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
 
             if size > 0 && size == previousSize {
                 let nextStable = stableCount + 1
@@ -304,48 +307,106 @@ final class ScreenCaptureClipboardService: ObservableObject {
     }
 
     /// Checks whether an ISO-BMFF / QuickTime `.mov`/`.mp4` container has written a complete top-level `moov` box.
+    /// Uses `O_NOFOLLOW | O_NONBLOCK`, `fstat` regular-file verification, and throwing `FileHandle` APIs.
     static func hasFinalizedMovieAtom(at url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return false }
+
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 8,
+              Int64(st.st_size) <= maxVideoBytes else {
+            close(fd)
             return false
         }
-        defer { try? handle.close() }
 
-        let fileSize = handle.seekToEndOfFile()
-        var offset: UInt64 = 0
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            let fileSize = try handle.seekToEnd()
+            var offset: UInt64 = 0
 
-        for _ in 0..<32 {
-            guard fileSize >= offset, fileSize - offset >= 8 else { break }
-            handle.seek(toFileOffset: offset)
-            let header = handle.readData(ofLength: 8)
-            guard header.count == 8 else { break }
+            for _ in 0..<32 {
+                guard fileSize >= offset, fileSize - offset >= 8 else { break }
+                try handle.seek(toOffset: offset)
+                guard let header = try handle.read(upToCount: 8), header.count == 8 else { break }
 
-            let rawSize = header.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-            guard let boxType = String(data: header.subdata(in: 4..<8), encoding: .ascii) else { break }
+                let rawSize = header.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+                guard let boxType = String(data: header.subdata(in: 4..<8), encoding: .ascii) else { break }
 
-            let boxSize: UInt64
-            let minHeader: UInt64
-            if rawSize == 1 {
-                guard fileSize - offset >= 16 else { break }
-                let extData = handle.readData(ofLength: 8)
-                guard extData.count == 8 else { break }
-                boxSize = extData.reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-                minHeader = 16
-            } else if rawSize == 0 {
-                boxSize = fileSize - offset
-                minHeader = 8
-            } else {
-                boxSize = UInt64(rawSize)
-                minHeader = 8
+                let boxSize: UInt64
+                let minHeader: UInt64
+                if rawSize == 1 {
+                    guard fileSize - offset >= 16 else { break }
+                    guard let extData = try handle.read(upToCount: 8), extData.count == 8 else { break }
+                    boxSize = extData.reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                    minHeader = 16
+                } else if rawSize == 0 {
+                    boxSize = fileSize - offset
+                    minHeader = 8
+                } else {
+                    boxSize = UInt64(rawSize)
+                    minHeader = 8
+                }
+
+                guard boxSize >= minHeader, fileSize - offset >= boxSize else { break }
+                if boxType == "moov" {
+                    return true
+                }
+                offset += boxSize
             }
-
-            guard boxSize >= minHeader, fileSize - offset >= boxSize else { break }
-            if boxType == "moov" {
-                return true
-            }
-            offset += boxSize
+        } catch {
+            return false
         }
 
         return false
+    }
+
+    private static func readValidatedImageData(from url: URL, ext: String) -> Data? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_uid == getuid(),
+              st.st_size > 0,
+              Int64(st.st_size) <= maxImageBytes else {
+            return nil
+        }
+
+        let expectedSize = Int(st.st_size)
+        var data = Data(count: expectedSize)
+        let readOK: Bool = data.withUnsafeMutableBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return false }
+            var totalRead = 0
+            while totalRead < expectedSize {
+                let n = read(fd, base.advanced(by: totalRead), expectedSize - totalRead)
+                if n > 0 {
+                    totalRead += n
+                } else if n == 0 {
+                    return totalRead > 0 && totalRead == expectedSize
+                } else if errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
+        guard readOK else { return nil }
+
+        if ext == "pdf" {
+            let magic = Data("%PDF-".utf8)
+            return data.starts(with: magic) ? data : nil
+        }
+
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else {
+            return nil
+        }
+        return data
     }
 
     /// Builds a single `NSPasteboardItem` containing native encoded image bytes (no 60 MB Retina TIFF conversion)
@@ -354,6 +415,7 @@ final class ScreenCaptureClipboardService: ObservableObject {
         pasteboard.clearContents()
         let item = NSPasteboardItem()
         item.setString(fileURL.absoluteString, forType: .fileURL)
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
 
         if !isVideo, let imageData {
             let ext = fileURL.pathExtension.lowercased()
@@ -367,8 +429,18 @@ final class ScreenCaptureClipboardService: ObservableObject {
     private func copyCaptureToClipboard(url: URL) {
         let ext = url.pathExtension.lowercased()
         let isVideo = videoExtensions.contains(ext)
-        // Read encoded image bytes on the background queue to avoid blocking CGEventTap/Main Thread.
-        let imageData: Data? = isVideo ? nil : try? Data(contentsOf: url, options: .mappedIfSafe)
+        // Read & validate image bytes safely via O_NOFOLLOW + fstat on the background queue.
+        let imageData: Data?
+        if isVideo {
+            guard Self.regularOwnedFileSize(atPath: url.path) != nil else { return }
+            imageData = nil
+        } else {
+            guard let validated = Self.readValidatedImageData(from: url, ext: ext) else {
+                LogService.shared.log(level: .warning, category: "Clipboard", message: "Skipped invalid or unsafe capture file: \(url.lastPathComponent)")
+                return
+            }
+            imageData = validated
+        }
 
         DispatchQueue.main.async {
             Self.writeSingleCaptureItem(
