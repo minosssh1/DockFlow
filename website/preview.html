@@ -16,7 +16,7 @@
         margin: 0;
         padding: 0;
         width: 100vw;
-        height: 100vh;
+        height: 100dvh;
         overflow: hidden;
         background: #e0e0e0;
         display: flex;
@@ -29,11 +29,10 @@
         border-radius: 14px;
         overflow: hidden;
         background: #f4f4f5;
-        box-shadow:
-          0 28px 80px rgba(0, 0, 0, 0.16),
-          0 8px 24px rgba(0, 0, 0, 0.08),
-          0 0 0 1px rgba(0, 0, 0, 0.06);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+        border: 1px solid rgba(0, 0, 0, 0.08);
         flex-shrink: 0;
+        contain: layout style paint;
       }
 
       #preview-frame {
@@ -43,6 +42,8 @@
         border: 0;
         transform-origin: top left;
         background: #f4f4f5;
+        will-change: transform;
+        contain: strict;
       }
     </style>
   </head>
@@ -63,8 +64,10 @@
         const MIN_PAD = 36;
         const shell = document.getElementById('preview-shell');
         const frame = document.getElementById('preview-frame');
+        let rafId = 0;
 
         function fit() {
+          rafId = 0;
           const availW = Math.max(320, window.innerWidth - MIN_PAD * 2);
           const availH = Math.max(240, window.innerHeight - MIN_PAD * 2);
           const scale = Math.min(availW / BASE_W, availH / BASE_H, 1);
@@ -74,7 +77,13 @@
         }
 
         fit();
-        window.addEventListener('resize', fit, { passive: true });
+        window.addEventListener(
+          'resize',
+          function () {
+            if (!rafId) rafId = requestAnimationFrame(fit);
+          },
+          { passive: true }
+        );
       })();
     </script>
   </body>

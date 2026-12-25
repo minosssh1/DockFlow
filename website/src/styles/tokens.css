@@ -1,3 +1,21 @@
+@font-face {
+  font-family: 'Manrope Fallback';
+  src: local('Arial'), local('Helvetica Neue'), local('Liberation Sans'), local('DejaVu Sans');
+  size-adjust: 104%;
+  ascent-override: 102%;
+  descent-override: 29%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Fallback';
+  src: local('Consolas'), local('DejaVu Sans Mono'), local('Liberation Mono'), local('Menlo');
+  size-adjust: 100%;
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+
 :root {
   color-scheme: light dark;
 
@@ -23,6 +41,7 @@
   --btn-primary-bg: #111113;
   --btn-primary-hover: #27272a;
   --btn-close-bg: #fff1f0;
+  --btn-close-hover-bg: #ffe4e2;
   --btn-close-fg: #991b1b;
   --btn-close-border: #fecaca;
   --status-active-text: #15803d;
@@ -39,9 +58,11 @@
   --mac-yellow: #ffbd2e;
   --mac-green: #27c93f;
 
-  /* Typography */
-  --font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Typography with zero-CLS metric fallbacks across macOS, Windows & Linux */
+  --font-sans: 'Manrope', 'Manrope Fallback', -apple-system, BlinkMacSystemFont, 'SF Pro Display',
+    'Segoe UI', 'Roboto', sans-serif;
+  --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', ui-monospace, SFMono-Regular, Menlo,
+    Consolas, monospace;
 
   /* Fluid multi-monitor container & macOS corner radii (14–18px) */
   --container-max: clamp(1140px, 88vw, 1520px);
@@ -72,6 +93,7 @@
   --btn-primary-bg: #f4f4f5;
   --btn-primary-hover: #ffffff;
   --btn-close-bg: rgba(255, 95, 86, 0.14);
+  --btn-close-hover-bg: rgba(255, 95, 86, 0.22);
   --btn-close-fg: #fecaca;
   --btn-close-border: rgba(255, 95, 86, 0.36);
   --status-active-text: #4ade80;
@@ -81,4 +103,21 @@
   --line-active: #f4f4f5;
   --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.28), 0 18px 42px rgba(0, 0, 0, 0.38);
   --shadow-blur: 0 4px 16px rgba(0, 0, 0, 0.28), 0 22px 48px rgba(0, 0, 0, 0.42);
+}
+
+/* Lightweight shadow tokens for Windows/Linux iGPUs, AMD Mesa, Intel UHD, <=4GB RAM */
+html.perf-lite {
+  --shadow-card: 0 2px 8px rgba(17, 17, 19, 0.06);
+  --shadow-blur: 0 2px 10px rgba(17, 17, 19, 0.06);
+}
+
+html.perf-lite[data-theme='dark'] {
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-blur: 0 2px 12px rgba(0, 0, 0, 0.28);
+}
+
+/* Ultra-low spec tier (<=2GB RAM / <=2 cores / software GPU / Save-Data): zero blur shadows */
+html.perf-low {
+  --shadow-card: none;
+  --shadow-blur: none;
 }

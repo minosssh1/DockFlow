@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Mouse, Shield, Sparkles, RefreshCw, Globe } from 'lucide-react';
 import {
   DEFAULT_EXCLUSIONS,
@@ -36,6 +36,15 @@ export function FeaturesSection() {
   const [hapticLevel, setHapticLevel] = useState<'idle' | 'light' | 'deep'>('idle');
   const [hapticCount, setHapticCount] = useState(0);
   const pressTimerRef = useRef<number | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+  const isPressingRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+      if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+    };
+  }, []);
 
   const [locale, setLocale] = useState<SupportedLocale>('ru');
 
@@ -76,6 +85,11 @@ export function FeaturesSection() {
   };
 
   const handleHapticDown = () => {
+    isPressingRef.current = true;
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
     setHapticLevel('light');
     setHapticWaveKey((k) => k + 1);
     setHapticCount((c) => c + 1);
@@ -85,6 +99,8 @@ export function FeaturesSection() {
       window.clearTimeout(pressTimerRef.current);
     }
     pressTimerRef.current = window.setTimeout(() => {
+      pressTimerRef.current = null;
+      if (!isPressingRef.current) return;
       setHapticLevel('deep');
       setHapticWaveKey((k) => k + 1);
       stageBridge.triggerHapticPulse();
@@ -92,11 +108,19 @@ export function FeaturesSection() {
   };
 
   const handleHapticUp = () => {
+    if (!isPressingRef.current) return;
+    isPressingRef.current = false;
     if (pressTimerRef.current !== null) {
       window.clearTimeout(pressTimerRef.current);
       pressTimerRef.current = null;
     }
-    window.setTimeout(() => setHapticLevel('idle'), 420);
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+    }
+    idleTimerRef.current = window.setTimeout(() => {
+      idleTimerRef.current = null;
+      setHapticLevel('idle');
+    }, 420);
   };
 
   return (
@@ -257,6 +281,7 @@ export function FeaturesSection() {
               type="button"
               onPointerDown={handleHapticDown}
               onPointerUp={handleHapticUp}
+              onPointerCancel={handleHapticUp}
               onPointerLeave={handleHapticUp}
               className={`haptic-pad ${
                 hapticLevel === 'deep'

@@ -9,6 +9,7 @@ export interface DockHoverTooltip {
 }
 
 export type ResolvedTheme = 'light' | 'dark';
+export type UIChannel = 'hoveredDock' | 'genie' | 'smartClose' | 'monolithDragging';
 
 export interface StageState {
   scrollSection: number;
@@ -32,6 +33,7 @@ export interface StageState {
 }
 
 type StageListener = () => void;
+type GenieScrollListener = (progress: number) => void;
 
 class StageBridge {
   public state: StageState = {
@@ -55,9 +57,13 @@ class StageBridge {
   };
 
   private listeners = new Set<StageListener>();
-  private uiListeners = new Set<StageListener>();
-  /** Optional synchronous render hook so smoothScroll and WebGL render in the exact same RAF frame */
-  public renderSync: (() => void) | null = null;
+  private genieScrollListeners = new Set<GenieScrollListener>();
+  private uiChannels: Record<UIChannel, Set<StageListener>> = {
+    hoveredDock: new Set(),
+    genie: new Set(),
+    smartClose: new Set(),
+    monolithDragging: new Set(),
+  };
 
   public subscribe(fn: StageListener): () => void {
     this.listeners.add(fn);
@@ -66,10 +72,18 @@ class StageBridge {
     };
   }
 
-  public subscribeUI(fn: StageListener): () => void {
-    this.uiListeners.add(fn);
+  public subscribeGenieScroll(fn: GenieScrollListener): () => void {
+    this.genieScrollListeners.add(fn);
     return () => {
-      this.uiListeners.delete(fn);
+      this.genieScrollListeners.delete(fn);
+    };
+  }
+
+  public subscribeUIKey(channel: UIChannel, fn: StageListener): () => void {
+    const set = this.uiChannels[channel];
+    set.add(fn);
+    return () => {
+      set.delete(fn);
     };
   }
 
@@ -77,14 +91,36 @@ class StageBridge {
     for (const fn of this.listeners) fn();
   }
 
-  public notifyUI(): void {
-    for (const fn of this.uiListeners) fn();
+  public notifyUIKey(channel: UIChannel): void {
+    for (const fn of this.uiChannels[channel]) fn();
   }
 
-  public update(partial: Partial<StageState>, emitUI = false): void {
+  /** Zero-allocation scroll update path (fires only when values meaningfully change). */
+  public setScroll(scrollSection: number, genieScrollProgress: number): void {
+    const secChanged = Math.abs(this.state.scrollSection - scrollSection) > 1e-4;
+    const genieChanged = Math.abs(this.state.genieScrollProgress - genieScrollProgress) > 1e-3;
+    if (!secChanged && !genieChanged) return;
+    this.state.scrollSection = scrollSection;
+    this.state.genieScrollProgress = genieScrollProgress;
+    this.notify();
+    if (genieChanged && this.state.genieManualTarget === null) {
+      for (const fn of this.genieScrollListeners) fn(genieScrollProgress);
+    }
+  }
+
+  public update(partial: Partial<StageState>, uiChannel?: UIChannel | true): void {
     Object.assign(this.state, partial);
     this.notify();
-    if (emitUI) this.notifyUI();
+    if (uiChannel === true) {
+      if ('hoveredDock' in partial) this.notifyUIKey('hoveredDock');
+      if ('genieManualTarget' in partial) this.notifyUIKey('genie');
+      if ('smartCloseScenario' in partial || 'smartCloseClosed' in partial) {
+        this.notifyUIKey('smartClose');
+      }
+      if ('monolithDragging' in partial) this.notifyUIKey('monolithDragging');
+    } else if (uiChannel) {
+      this.notifyUIKey(uiChannel);
+    }
   }
 
   public triggerHapticPulse(): void {

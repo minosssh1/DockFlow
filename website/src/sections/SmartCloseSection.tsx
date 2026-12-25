@@ -11,7 +11,7 @@ export function SmartCloseSection() {
   const [closed, setClosed] = useState(false);
 
   useEffect(() => {
-    return stageBridge.subscribeUI(() => {
+    return stageBridge.subscribeUIKey('smartClose', () => {
       setScenarioId(stageBridge.state.smartCloseScenario);
       setClosed(stageBridge.state.smartCloseClosed);
     });
