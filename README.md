@@ -42,21 +42,21 @@
 #### 1. Живой интерфейс и плавные переходы
 *Полупрозрачное стекло под цвет обоев, плавная смена высоты вкладок и приятный отклик элементов*
 <br/><br/>
-<img src="assets/demo_ui_flow_ru.gif" width="860" alt="DockFlow v2.0 — Живой интерфейс и плавные переходы" />
+<img src="assets/demo_ui_flow_bw_ru.gif" width="860" alt="DockFlow v2.0 — Живой интерфейс и плавные переходы" />
 
 <br/><br/>
 
 #### 2. Эффект Джинна в Доке
 *Повторный клик по активному приложению в Доке плавно сворачивает и разворачивает окно*
 <br/><br/>
-<img src="assets/demo_dock_minimize_v2_ru.gif" width="860" alt="DockFlow — Эффект Джинна в Доке" />
+<img src="assets/demo_dock_minimize_bw_ru.gif" width="860" alt="DockFlow — Эффект Джинна в Доке" />
 
 <br/><br/>
 
 #### 3. Полное закрытие (`⌘Q`) и исключения
 *Красный крестик завершает программу целиком с сохранением вкладок, а мессенджеры и плееры продолжают работать в фоне*
 <br/><br/>
-<img src="assets/demo_quit_on_close_v2_ru.gif" width="860" alt="DockFlow — Закрытие по крестику и исключения" />
+<img src="assets/demo_quit_on_close_bw_ru.gif" width="860" alt="DockFlow — Закрытие по крестику и исключения" />
 
 </div>
 

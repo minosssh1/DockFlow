@@ -42,21 +42,21 @@
 #### 1. Живий інтерфейс і плавні переходи
 *Напівпрозоре скло під колір шпалер, плавна зміна висоти вкладок і приємний відгук елементів*
 <br/><br/>
-<img src="assets/demo_ui_flow_uk.gif" width="860" alt="DockFlow v2.0 — Живий інтерфейс і плавні переходи" />
+<img src="assets/demo_ui_flow_bw_uk.gif" width="860" alt="DockFlow v2.0 — Живий інтерфейс і плавні переходи" />
 
 <br/><br/>
 
 #### 2. Ефект Джина в Доку
 *Повторний клік по активній програмі в Доку плавно згортає та розгортає вікно*
 <br/><br/>
-<img src="assets/demo_dock_minimize_v2_uk.gif" width="860" alt="DockFlow — Ефект Джина в Доку" />
+<img src="assets/demo_dock_minimize_bw_uk.gif" width="860" alt="DockFlow — Ефект Джина в Доку" />
 
 <br/><br/>
 
 #### 3. Повне закриття (`⌘Q`) та винятки
 *Червоний хрестик завершує програму повністю зі збереженням вкладок, а месенджери й плеєри залишаються працювати у фоні*
 <br/><br/>
-<img src="assets/demo_quit_on_close_v2_uk.gif" width="860" alt="DockFlow — Закриття по хрестику та винятки" />
+<img src="assets/demo_quit_on_close_bw_uk.gif" width="860" alt="DockFlow — Закриття по хрестику та винятки" />
 
 </div>
 

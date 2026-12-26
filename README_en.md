@@ -42,21 +42,21 @@
 #### 1. Soft Frosted UI & Smooth Transitions
 *Translucent backdrop that gently adapts to your wallpaper, silky tab height transitions, and crisp spring controls*
 <br/><br/>
-<img src="assets/demo_ui_flow_en.gif" width="860" alt="DockFlow v2.0 — Frosted Glass UI & Transitions" />
+<img src="assets/demo_ui_flow_bw_en.gif" width="860" alt="DockFlow v2.0 — Frosted Glass UI & Transitions" />
 
 <br/><br/>
 
 #### 2. Genie Effect on Dock Click
 *Clicking an active app icon in the Dock smoothly minimizes its window; clicking again restores it*
 <br/><br/>
-<img src="assets/demo_dock_minimize_v2_en.gif" width="860" alt="DockFlow — Genie Effect in Dock" />
+<img src="assets/demo_dock_minimize_bw_en.gif" width="860" alt="DockFlow — Genie Effect in Dock" />
 
 <br/><br/>
 
 #### 3. Smart Quit on Close (`⌘Q`) & Exclusions
 *Closing the last window quits heavy apps cleanly while preserving browser tabs — messengers stay running in background*
 <br/><br/>
-<img src="assets/demo_quit_on_close_v2_en.gif" width="860" alt="DockFlow — Quit on Close & Exclusions" />
+<img src="assets/demo_quit_on_close_bw_en.gif" width="860" alt="DockFlow — Quit on Close & Exclusions" />
 
 </div>
 
