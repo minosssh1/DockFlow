@@ -1,10 +1,15 @@
 version: 2
+# This repository's website and Pages workflow are legacy. Routine version
+# updates are handled in minosssh1/minosssh1.github.io instead. Security
+# updates remain subject to the repository's independent security settings.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /website
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
