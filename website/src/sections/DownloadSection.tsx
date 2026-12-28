@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Download, Github, MoveHorizontal } from 'lucide-react';
+import { ArrowUpRight, CodeXml, Download, MoveHorizontal } from 'lucide-react';
 import { DOCKFLOW_META, INSTALL_STEPS } from '../data/dockflowData';
 import { stageBridge } from '../scene/stageBridge';
 import { assetUrl } from '../utils/assetUrl';
@@ -99,7 +99,7 @@ export function DownloadSection() {
                 rel="noopener noreferrer"
                 className="footer-link"
               >
-                <Github size={15} aria-hidden="true" />
+                <CodeXml size={15} aria-hidden="true" />
                 <span>Исходный код на GitHub</span>
               </a>
               <a
