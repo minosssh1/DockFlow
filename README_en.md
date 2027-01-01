@@ -23,7 +23,7 @@
 
 <br/>
 
-<img src="assets/screenshots/showcase_en.png" width="880" alt="DockFlow — Rules, Exclusions & System" />
+<img src="assets/screenshots/showcase_mono_en.png" width="880" alt="DockFlow — Rules, Exclusions & System" />
 
 </div>
 
@@ -42,21 +42,21 @@
 #### 1. Soft Frosted UI & Smooth Transitions
 *Translucent backdrop that gently adapts to your wallpaper, silky tab height transitions, and crisp spring controls*
 <br/><br/>
-<img src="assets/demo_ui_flow_bw_en.gif" width="860" alt="DockFlow v2.0 — Frosted Glass UI & Transitions" />
+<img src="assets/demo_ui_flow_mono_en.gif" width="860" alt="DockFlow — Frosted Glass UI & Transitions" />
 
 <br/><br/>
 
 #### 2. Genie Effect on Dock Click
 *Clicking an active app icon in the Dock smoothly minimizes its window; clicking again restores it*
 <br/><br/>
-<img src="assets/demo_dock_minimize_bw_en.gif" width="860" alt="DockFlow — Genie Effect in Dock" />
+<img src="assets/demo_dock_minimize_mono_en.gif" width="860" alt="DockFlow — Genie Effect in Dock" />
 
 <br/><br/>
 
 #### 3. Smart Quit on Close (`⌘Q`) & Exclusions
 *Closing the last window quits heavy apps cleanly while preserving browser tabs — messengers stay running in background*
 <br/><br/>
-<img src="assets/demo_quit_on_close_bw_en.gif" width="860" alt="DockFlow — Quit on Close & Exclusions" />
+<img src="assets/demo_quit_on_close_mono_en.gif" width="860" alt="DockFlow — Quit on Close & Exclusions" />
 
 </div>
 
@@ -64,11 +64,11 @@
 <summary><b>📸 Individual Tab Screenshots (Click to expand)</b></summary>
 <br/>
 <p align="center">
-  <img src="assets/screenshots/tab_rules_en.png" width="280" alt="DockFlow — Rules" />
+  <img src="assets/screenshots/tab_rules_mono_en.png" width="280" alt="DockFlow — Rules" />
   &nbsp;
-  <img src="assets/screenshots/tab_exclusions_en.png" width="280" alt="DockFlow — Exclusions" />
+  <img src="assets/screenshots/tab_exclusions_mono_en.png" width="280" alt="DockFlow — Exclusions" />
   &nbsp;
-  <img src="assets/screenshots/tab_system_en.png" width="280" alt="DockFlow — System" />
+  <img src="assets/screenshots/tab_system_mono_en.png" width="280" alt="DockFlow — System" />
 </p>
 </details>
 

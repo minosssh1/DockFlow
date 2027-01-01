@@ -23,7 +23,7 @@
 
 <br/>
 
-<img src="assets/screenshots/showcase_uk.png" width="880" alt="DockFlow — Правила, Винятки та Система" />
+<img src="assets/screenshots/showcase_mono_uk.png" width="880" alt="DockFlow — Правила, Винятки та Система" />
 
 </div>
 
@@ -42,21 +42,21 @@
 #### 1. Живий інтерфейс і плавні переходи
 *Напівпрозоре скло під колір шпалер, плавна зміна висоти вкладок і приємний відгук елементів*
 <br/><br/>
-<img src="assets/demo_ui_flow_bw_uk.gif" width="860" alt="DockFlow v2.0 — Живий інтерфейс і плавні переходи" />
+<img src="assets/demo_ui_flow_mono_uk.gif" width="860" alt="DockFlow — Живий інтерфейс і плавні переходи" />
 
 <br/><br/>
 
 #### 2. Ефект Джина в Доку
 *Повторний клік по активній програмі в Доку плавно згортає та розгортає вікно*
 <br/><br/>
-<img src="assets/demo_dock_minimize_bw_uk.gif" width="860" alt="DockFlow — Ефект Джина в Доку" />
+<img src="assets/demo_dock_minimize_mono_uk.gif" width="860" alt="DockFlow — Ефект Джина в Доку" />
 
 <br/><br/>
 
 #### 3. Повне закриття (`⌘Q`) та винятки
 *Червоний хрестик завершує програму повністю зі збереженням вкладок, а месенджери й плеєри залишаються працювати у фоні*
 <br/><br/>
-<img src="assets/demo_quit_on_close_bw_uk.gif" width="860" alt="DockFlow — Закриття по хрестику та винятки" />
+<img src="assets/demo_quit_on_close_mono_uk.gif" width="860" alt="DockFlow — Закриття по хрестику та винятки" />
 
 </div>
 
@@ -64,11 +64,11 @@
 <summary><b>📸 Скріншоти всіх вкладок окремо (натисніть, щоб відкрити)</b></summary>
 <br/>
 <p align="center">
-  <img src="assets/screenshots/tab_rules_uk.png" width="280" alt="DockFlow — Правила" />
+  <img src="assets/screenshots/tab_rules_mono_uk.png" width="280" alt="DockFlow — Правила" />
   &nbsp;
-  <img src="assets/screenshots/tab_exclusions_uk.png" width="280" alt="DockFlow — Винятки" />
+  <img src="assets/screenshots/tab_exclusions_mono_uk.png" width="280" alt="DockFlow — Винятки" />
   &nbsp;
-  <img src="assets/screenshots/tab_system_uk.png" width="280" alt="DockFlow — Система" />
+  <img src="assets/screenshots/tab_system_mono_uk.png" width="280" alt="DockFlow — Система" />
 </p>
 </details>
 
